@@ -10,6 +10,10 @@
  *   <tag>_flowmon.xml   raw FlowMonitor output
  *   <tag>_flowmon.csv   FlowMonitor per-flow stats (data flows only)
  *   <tag>_summary.csv   one line with totals and the wall-clock time of the run
+ *   <tag>_hops.csv      one line per data packet delivered at the IP layer of its destination
+ *                       (flow, seq, t_tx, t_rx, ttl, hops); hops = DefaultTtl + 1 - ttl
+ *   <tag>_pos.csv       node positions (t, node, x, y): once at t = 0 for a static run,
+ *                       every --posInterval seconds for a mobile run
  *
  * tag = <protocol>_n<nodes>_s<speed>_r<run>
  */
@@ -47,6 +51,11 @@ const uint16_t DATA_PORT_BASE = 9000;
 std::ofstream g_txLog;
 std::ofstream g_rxLog;
 std::ofstream g_ctrlLog;
+std::ofstream g_hopLog;
+std::ofstream g_posLog;
+
+uint32_t g_nFlows = 10;      // data ports are DATA_PORT_BASE .. DATA_PORT_BASE + g_nFlows - 1
+uint32_t g_defaultTtl = 64;  // TTL set by the source (Ipv4L3Protocol::DefaultTtl)
 
 uint64_t g_appTx = 0;
 uint64_t g_appRx = 0;
@@ -110,6 +119,46 @@ void IpTx(Ptr<const Packet> p, Ptr<Ipv4> ipv4, uint32_t /*iface*/)
                   << ',' << port << ',' << p->GetSize() << '\n';
     }
 }
+
+// IPv4 LocalDeliver at the destination: the packet has lost its IP header and starts with UDP.
+// Every forwarding node decrements the TTL by one, so hops = DefaultTtl + 1 - TTL
+// (1 hop = direct neighbour). The SeqTsSizeHeader gives flow, seq and send time, so the
+// line can be joined with _rx.csv and filtered by the same warm-up rule.
+void IpLocalDeliver(const Ipv4Header& ip, Ptr<const Packet> p, uint32_t /*iface*/)
+{
+    if (ip.GetProtocol() != UdpL4Protocol::PROT_NUMBER)
+    {
+        return;
+    }
+    Ptr<Packet> copy = p->Copy();
+    UdpHeader udp;
+    copy->RemoveHeader(udp);
+    uint16_t port = udp.GetDestinationPort();
+    if (port < DATA_PORT_BASE || port >= DATA_PORT_BASE + g_nFlows)
+    {
+        return; // routing control or anything else
+    }
+    SeqTsSizeHeader h;
+    copy->PeekHeader(h);
+    uint32_t ttl = ip.GetTtl();
+    g_hopLog << (port - DATA_PORT_BASE) << ',' << h.GetSeq() << ',' << h.GetTs().GetSeconds()
+             << ',' << Simulator::Now().GetSeconds() << ',' << ttl << ','
+             << (g_defaultTtl + 1 - ttl) << '\n';
+}
+
+// Positions of all nodes; used offline to check connectivity (unit-disk graph, BFS).
+void LogPositions(NodeContainer nodes, Time interval, Time stop)
+{
+    for (uint32_t i = 0; i < nodes.GetN(); ++i)
+    {
+        Vector v = nodes.Get(i)->GetObject<MobilityModel>()->GetPosition();
+        g_posLog << Simulator::Now().GetSeconds() << ',' << i << ',' << v.x << ',' << v.y << '\n';
+    }
+    if (interval.IsStrictlyPositive() && Simulator::Now() + interval <= stop)
+    {
+        Simulator::Schedule(interval, &LogPositions, nodes, interval, stop);
+    }
+}
 } // namespace
 
 int main(int argc, char* argv[])
@@ -126,6 +175,7 @@ int main(int argc, char* argv[])
     double area = 500.0;      // m
     double range = 100.0;     // m
     double pause = 2.0;       // s
+    double posInterval = 1.0; // s, position log period for mobile runs
     std::string outDir = "results";
 
     CommandLine cmd(__FILE__);
@@ -140,7 +190,9 @@ int main(int argc, char* argv[])
     cmd.AddValue("pktRate", "packets per second per flow", pktRate);
     cmd.AddValue("range", "radio range in m", range);
     cmd.AddValue("outDir", "output directory (must exist)", outDir);
+    cmd.AddValue("posInterval", "position log period in s for mobile runs", posInterval);
     cmd.Parse(argc, argv);
+    g_nFlows = nFlows;
 
     if(pause < 0.0)
     {
@@ -159,13 +211,17 @@ int main(int argc, char* argv[])
     g_txLog.open(base + "_tx.csv");
     g_rxLog.open(base + "_rx.csv");
     g_ctrlLog.open(base + "_ctrl.csv");
-    if (!g_txLog || !g_rxLog || !g_ctrlLog)
+    g_hopLog.open(base + "_hops.csv");
+    g_posLog.open(base + "_pos.csv");
+    if (!g_txLog || !g_rxLog || !g_ctrlLog || !g_hopLog || !g_posLog)
     {
         NS_FATAL_ERROR("cannot write to " << outDir << " (does the directory exist?)");
     }
     g_txLog << "flow,seq,t_tx,bytes\n";
     g_rxLog << "flow,seq,t_tx,t_rx,delay_ms,bytes\n";
     g_ctrlLog << "t,node,port,bytes\n";
+    g_hopLog << "flow,seq,t_tx,t_rx,ttl,hops\n";
+    g_posLog << "t,node,x,y\n";
 
 
     // ---------------- nodes
@@ -221,6 +277,13 @@ int main(int argc, char* argv[])
     }
     mobility.Install(nodes);
     mobility.AssignStreams(nodes, 300000);
+
+    // position log: static nodes once at t = 0, mobile nodes every posInterval seconds
+    Simulator::Schedule(Seconds(0.0),
+                        &LogPositions,
+                        nodes,
+                        speed > 0.0 ? Seconds(posInterval) : Seconds(0.0),
+                        Seconds(totalTime));
 
     // ---------------- routing + IP stack
     InternetStackHelper internet;
@@ -292,6 +355,13 @@ int main(int argc, char* argv[])
     // ---------------- control overhead: IPv4 Tx on all nodes
     Config::ConnectWithoutContext("/NodeList/*/$ns3::Ipv4L3Protocol/Tx", MakeCallback(&IpTx));
 
+    // ---------------- hop count: TTL of data packets at their destination
+    UintegerValue ttlValue;
+    nodes.Get(0)->GetObject<Ipv4L3Protocol>()->GetAttribute("DefaultTtl", ttlValue);
+    g_defaultTtl = ttlValue.Get();
+    Config::ConnectWithoutContext("/NodeList/*/$ns3::Ipv4L3Protocol/LocalDeliver",
+                                  MakeCallback(&IpLocalDeliver));
+
     // ---------------- FlowMonitor
     FlowMonitorHelper fmHelper;
     Ptr<FlowMonitor> monitor = fmHelper.InstallAll();
@@ -343,5 +413,7 @@ int main(int argc, char* argv[])
     g_txLog.close();
     g_rxLog.close();
     g_ctrlLog.close();
+    g_hopLog.close();
+    g_posLog.close();
     return 0;
 }

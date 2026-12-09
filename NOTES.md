@@ -26,6 +26,8 @@ regenerated with the scripts.
 | 2026-11-06 | Ermilios Ilias-Alexandros | Warm-up filter by *send* time | A packet sent before the warm-up is excluded from both `tx` and `rx`, even if it arrives later; otherwise PDR could exceed the share of packets offered after the warm-up. |
 | 2026-11-06 | Ermilios Ilias-Alexandros | Warm-up 20 s (guideline: 10-20 % of the run = 20-40 s) | To be confirmed: DSDV still loses packets until ~60 s. Compare `--warmup 20` and `--warmup 40` on 5 seeds and decide. |
 | 2026-11-06 | all                       | Hop count from IP TTL at reception (planned) instead of FlowMonitor `avgHops` | FlowMonitor ignores the warm-up and `timesForwarded` also counts forwards of packets that were lost later. |
+| 2026-12-10 | Lupu Gabriel-Irinel       | Hop count implemented: `Ipv4L3Protocol/LocalDeliver` trace on every node, data ports only, `hops = DefaultTtl + 1 - TTL` (DefaultTtl = 64, read from the attribute) -> `_hops.csv` (flow, seq, t_tx, t_rx, ttl, hops) | Every forwarder decrements the TTL by one, so the TTL at the destination gives the path length of each delivered packet. `t_tx` comes from `SeqTsSizeHeader`, so the same warm-up filter as for `_rx.csv` applies. |
+| 2026-12-10 | Lupu Gabriel-Irinel       | Position log `_pos.csv` (t, node, x, y): once at t = 0 for static runs, every 1 s (`--posInterval`) for mobile runs | Needed to classify flows as reachable or partitioned (BFS on the 100 m unit-disk graph), so that partitioned seeds are reported and not discarded. |
 
 ## Sanity checks (seed 1)
 
@@ -36,6 +38,9 @@ regenerated with the scripts.
 | Same flows for all protocols | `diff` of `_flows.csv` empty | identical |
 | rx <= tx per flow | always | yes |
 | Offered load after warm-up | 10 flows x 2 pkt/s x 179 s (20 s to 199 s) = 3580 | 3580 for all three protocols |
+| Hop count, 2 nodes in range (30 s) | every packet 1 hop (TTL 64) | 56/56 packets with hops = 1 |
+| Hop log complete | one `_hops.csv` line per received packet | 50 nodes, seed 1: 3553 / 3430 / 3303 lines = `app_rx` (AODV / OLSR / DSDV) |
+| Regression after adding hop and position logs | `_tx`, `_rx`, `_ctrl`, `_flows` unchanged | `cmp`: identical to the midterm logs for all three protocols |
 
 ## Midterm baseline (50 nodes, static, seed 1, warm-up 20 s)
 
@@ -101,8 +106,7 @@ The wall time of every run is also written to `_summary.csv` (`wall_s`).
 | Issue | Owner | Target |
 |-------|-------|--------|
 | Decide warm-up (20 s vs 40 s) on 5 seeds | Ermilios | week 8-9 |
-| Hop count from TTL (`LocalDeliver` trace) | Lupu | week 8 |
-| Position log + partition classification (reachable vs partitioned flows) | Lupu, Ermilios | week 8-10 |
+| Partition classification (reachable vs partitioned flows) from `_pos.csv` | Ermilios | week 8-10 |
 | Parallel resumable batch script for the 75-run matrix; flow-table check for every run | Filimon | week 8 |
 | Time AODV/DSDV at 100 nodes, 25 nodes, 50 nodes at 1 m/s | Filimon | week 8 |
 | `analyze_midterm.py`: `dead_flows` assumes 10 flows; read the number from `_summary.csv` | Ermilios | week 8 |

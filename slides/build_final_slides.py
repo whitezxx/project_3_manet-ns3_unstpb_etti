@@ -453,14 +453,14 @@ textbox(s, 8.0, 1.25, 4.85, 5.7, [
 s = new_slide("Convergence and the warm-up decision",
               "Presenter: Ermilios. PDR per 10 s bin, 50 static nodes, mean of 5 seeds (ceiling 80 % = partitions). "
               "OLSR at its final value after 20 s, DSDV only after ~80 s (one hop per periodic update). AODV step at "
-              "100-120 s = end of one long outage (seed 5, flows to node 10, 20-105 s; no IP drop, no TTL expiry -> not a loop; "
-              "hypothesis: lost HELLO/RREP, discoveries fail). Warm-up 40 s would hide DSDV's slow convergence.")
+              "100-120 s = end of the ARP outage of seed 5 (flows to node 10 until 105.6 s), explained on the next slide. "
+              "Warm-up 40 s would hide DSDV's slow convergence.")
 picture(s, "fig_pdr_time_n50_s0.png", 0.4, 1.25, w=7.4)
 textbox(s, 8.05, 1.25, 4.8, 3.3, [
     ("h", "What the bins show"),
     ("bs", "OLSR converges inside the 20 s warm-up."),
     ("bs", "DSDV needs **≈ 80 s**: one hop per update."),
-    ("bs", "AODV: rare long outages in connected static networks (e.g. 20–105 s to node 10); not a loop – cause still a hypothesis."),
+    ("bs", "AODV: long outages in connected static networks (seed 5: nothing to node 10 until 105.6 s) → next slide."),
 ])
 table(s, 8.05, 4.65, [2.7, 1.0, 1.1], [
     ["50 n, 0 m/s", "20 s", "40 s"],
@@ -471,6 +471,37 @@ table(s, 8.05, 4.65, [2.7, 1.0, 1.1], [
 textbox(s, 0.4, 5.05, 7.4, 1.9, [
     ("raw", "Decision: keep **20 s** for every protocol and report DSDV's slow convergence as a result, instead of hiding it with a longer warm-up.",
      17, DARK, False, L, False, 0)])
+
+# ================================================================== 9b. ARP diagnosis
+s = new_slide("Diagnosis of the AODV outages: ARP, not AODV",
+              "Presenter: Lupu. Logging is compiled out of the optimized build -> separate debug worktree, reproduces the run "
+              "bit by bit. AODV log: routes valid, packets reach node 22, no RERR. ARP log: node 22's 4 requests for node 10 "
+              "unanswered -> dead entry -> 402 packets dropped by ARP for 100 s. PHY log at node 10: the retries of nodes 22 "
+              "and 25 arrive 147 ns apart with equal power -> SNR 0 dB, both lost. Why synchronised: the same RREQ reached "
+              "both at the same instant, both sent a gratuitous RREP, and ARP retries use one fixed 1 s timer without jitter. "
+              "AODV never notices: drop before the MAC, HELLOs are broadcast. Causal test: DeadTimeout 1 s -> 100 %. "
+              "Results keep ns-3 defaults; this is a simulator-stack interaction, not the AODV algorithm.")
+textbox(s, 0.5, 1.25, 6.4, 5.7, [
+    ("h", "Chain of events (50 n, seed 5)"),
+    ("bs", "1.389 s: one RREQ reaches nodes 22 and 25 (neighbours of node 10) **62 ns apart** → both reply and look up ARP."),
+    ("bs", "ARP retries: one timer, exactly **+1 s**, no jitter → 2.39 / 3.39 / 4.39 s both transmit at once."),
+    ("bs", "At node 10: equal power, 147 ns apart → **SNR 0 dB**, both lost."),
+    ("bs", "3 retries failed → entry **dead for 100 s** → 402 packets dropped by ARP."),
+    ("bs", "AODV never notices: drop before the MAC, HELLOs keep the route alive."),
+    ("h", "How we found it"),
+    ("bs", "Separate ns-3 **debug build** (logging); identical results, then AODV, ARP and PHY logs."),
+])
+table(s, 7.2, 1.35, [2.0, 1.85, 1.75], [
+    ["PDR_conn (%)", "default", "DeadTimeout 1 s"],
+    ["AODV 50 n", "95.6", "**99.8**"],
+    ["AODV 100 n", "94.7", "**99.4**"],
+    ["AODV 10 m/s", "61.5", "65.4"],
+    ["OLSR / DSDV static", "unchanged", "unchanged"],
+], size=14, row_h=0.45, align=[L, R, R])
+box(s, 7.2, 4.1, 5.6, 1.55, ["Causal test: seed 5 with DeadTimeout = 1 s", "PDR 90.5 % → 100 %; flows to node 10 work from 20 s",
+                             "(diagnostic only – results keep the ns-3 defaults)"], size=16)
+textbox(s, 7.2, 5.85, 5.6, 1.1, [("raw", "Simulator-stack interaction, not a property of the AODV algorithm.",
+                                   16, GREY, False, L, False, 0)])
 
 # ================================================================== 10. routing load
 s = new_slide("What the delivery costs: routing load (Q4)",
@@ -577,9 +608,9 @@ textbox(s, 8.6, 1.45, 4.1, 5.3, [
     ("bs", "Ideal range model: no fading."),
     ("bs", "ns-3 default protocol timers only."),
     ("bs", "5 seeds: wide CIs at 25/50 nodes."),
-    ("bs", "AODV outages: hypothesis, not confirmed."),
+    ("bs", "ns-3 stack defaults kept (ARP 100 s)."),
     ("h", "Next steps"),
-    ("bs", "AODV logging on 50 n, seed 5."),
+    ("bs", "Matrix with realistic ARP timers."),
     ("bs", "OLSR/AODV timer sensitivity."),
     ("bs", "Log-distance channel; Ext. A."),
 ])
@@ -604,12 +635,14 @@ table(s, 6.8, 1.35, [2.2, 3.83], [
     ["Filimon", "run_matrix.sh, reproduce_all.sh, raw logs, README"],
     ["Ermilios", "analyze_*.py, CIs, PDR_conn, warm-up study, report"],
 ], size=14, row_h=0.55, align=[L, L])
+# (ARP diagnosis: Lupu debug build + logs, Ermilios comparison script)
 textbox(s, 6.8, 3.75, 6.0, 3.2, [
     ("h", "Changes since the midterm"),
     ("bs", "New KPI: PDR over connected packets (BFS)."),
     ("bs", "Energy from the PHY state trace (ns-3 model leaked memory)."),
     ("bs", "Warm-up checked on all runs, 20 s kept."),
     ("bs", "Bug found: sink logs 108 B (header removed) → bytes from `_tx.csv`."),
+    ("bs", "AODV outages traced to ARP dead entries (debug build)."),
 ])
 
 # ================================================================== 16. demo

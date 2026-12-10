@@ -1,0 +1,133 @@
+% Appendices (Filimon)
+\section{Additional results}
+\label{app:more}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.93\textwidth]{fig_delay_mean.pdf}\\[2pt]
+\includegraphics[width=0.93\textwidth]{fig_jitter.pdf}
+\caption{Mean end-to-end delay and jitter (log scale). Mean and 95\,\% CI over 5 seeds.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.93\textwidth]{fig_nrl_bytes.pdf}\\[2pt]
+\includegraphics[width=0.93\textwidth]{fig_ctrl_kbps.pdf}
+\caption{Routing load in bytes (control bytes at IP level per delivered payload byte) and control
+bit rate on the channel (kbit/s; data: 20.48 kbit/s payload, 24.96 kbit/s at IP level).}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.49\textwidth]{fig_ctrl_time.pdf}
+\includegraphics[width=0.49\textwidth]{fig_pdr_time_n50_s10.pdf}
+\caption{Left: control packets per second, 50 static nodes, seed 1 (DSDV: full-table dumps every
+\(\approx\)15 s; OLSR flat; AODV HELLOs and RREQs). Right: PDR per 10 s bin at 10 m/s.}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Extension B: radio energy (window 20--200 s), mean \(\pm\) 95\,\% CI over 5 seeds.}
+\resizebox{\textwidth}{!}{\input{tables/table_energy.tex}}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.93\textwidth]{fig_j_per_pkt.pdf}
+\caption{Extension B: total radio energy per delivered packet (J, log scale).}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Extension C: CBR vs bursty traffic, mean \(\pm\) 95\,\% CI over 5 seeds (CBR: 3580
+packets offered per run; burst: 1800).}
+\resizebox{\textwidth}{!}{\input{tables/table_burst.tex}}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig_burst_vs_cbr.pdf}
+\caption{Extension C: CBR (solid) vs bursty traffic (dashed) at every matrix point.}
+\label{fig:burstcbr}
+\end{figure}
+
+\section{Run times}
+\label{app:times}
+
+Mean wall time of one run during the parallel batch (22 runs at a time on an AMD Ryzen AI 9 HX
+370, 12 cores / 24 threads; single runs are 2--4 times faster). The whole core matrix: 154 s; the
+three batches of the final results: about 6 min.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lrrr}
+\toprule
+Point & AODV (s) & OLSR (s) & DSDV (s) \\
+\midrule
+25 nodes, 0 m/s  & 4  & 3  & 3 \\
+50 nodes, 0 m/s  & 16 & 15 & 19 \\
+50 nodes, 1 m/s  & 39 & 26 & 34 \\
+50 nodes, 10 m/s & 69 & 25 & 31 \\
+100 nodes, 0 m/s & 86 & 93 & 152 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Selected code and sample logs}
+
+\paragraph{Hop count from the TTL at the sink} (\texttt{manet-compare.cc}):
+\begin{lstlisting}
+void IpLocalDeliver(const Ipv4Header& ip, Ptr<const Packet> p, uint32_t /*iface*/)
+{
+    if (ip.GetProtocol() != UdpL4Protocol::PROT_NUMBER) return;
+    Ptr<Packet> copy = p->Copy();
+    UdpHeader udp;
+    copy->RemoveHeader(udp);
+    uint16_t port = udp.GetDestinationPort();
+    if (port < DATA_PORT_BASE || port >= DATA_PORT_BASE + g_nFlows) return; // control traffic
+    SeqTsSizeHeader h;
+    copy->PeekHeader(h);                              // flow, seq and send time of the packet
+    uint32_t ttl = ip.GetTtl();
+    g_hopLog << (port - DATA_PORT_BASE) << ',' << h.GetSeq() << ',' << h.GetTs().GetSeconds()
+             << ',' << Simulator::Now().GetSeconds() << ',' << ttl << ','
+             << (g_defaultTtl + 1 - ttl) << '\n';    // every forwarder decrements the TTL by 1
+}
+\end{lstlisting}
+
+\paragraph{Constant offered load} -- the sender ignores the routing state:
+\begin{lstlisting}
+void CbrSend(uint32_t flowId, Ptr<Socket> sock, uint32_t seq, uint32_t size, Time interval, Time stop)
+{
+    SendOne(flowId, sock, seq, size);               // logs _tx.csv; Send() < 0 -> src_drops
+    if (Simulator::Now() + interval < stop)
+        Simulator::Schedule(interval, &CbrSend, flowId, sock, seq + 1, size, interval, stop);
+}
+\end{lstlisting}
+
+\paragraph{Resumable parallel batch} (\texttt{run\_matrix.sh}, abridged):
+\begin{lstlisting}[language=bash]
+run_one() {                                  # one simulation; done only if it exits with 0
+  local tag="${p}_n${n}_s${s}_r${r}"
+  [ -e "$OUT/$tag.done" ] && return 0
+  rm -f "$OUT/${tag}"_*                      # leftovers of an interrupted run
+  "$BIN" --protocol="$p" --nodes="$n" --speed="$s" --run="$r" --outDir="$OUT" $EXTRA \
+      > "$OUT/logs/$tag.log" 2>&1 && touch "$OUT/$tag.done"
+}
+xargs -P "$JOBS" -L 1 bash -c 'run_one "$@"' _ < "$jobs_file"
+\end{lstlisting}
+
+\paragraph{Sample logs} (AODV, 50 static nodes, seed 1). The delays 2.317, 0.732 and 1.525 ms
+are the 6-, 2- and 4-hop floors of Eq.~\eqref{eq:floor}.
+\begin{lstlisting}[language={}]
+_rx.csv    flow,seq,t_tx,t_rx,delay_ms,bytes      _hops.csv  flow,seq,t_tx,t_rx,ttl,hops
+           5,11,6.78777,6.79009,2.317,108                    5,11,6.78777,6.79009,59,6
+           0,11,6.81253,6.81326,0.732,108                    0,11,6.81253,6.81326,63,2
+           4,11,6.87357,6.87509,1.525,108                    4,11,6.87357,6.87509,61,4
+_ctrl.csv  t,node,port,bytes                       _summary.csv
+           1.1,43,654,48                           protocol,nodes,speed,run,sim_time,flows,app_tx,
+           1.104,24,654,48                         app_rx,src_drops,ctrl_pkts,ctrl_bytes,wall_s
+           1.14783,23,654,52                       aodv,50,0,1,200,10,3954,3553,0,15113,740712,15.3
+\end{lstlisting}
+The \texttt{bytes} column of \texttt{\_rx.csv} is the size after \texttt{PacketSink} removed the
+20 B sequence/timestamp header (128 - 20 = 108); the analysis therefore takes the packet size from
+\texttt{\_tx.csv}.

@@ -1,0 +1,91 @@
+% Section 6 -- Experimental setup and methodology (Filimon)
+\section{Experimental setup and methodology}
+\label{sec:method}
+
+\paragraph{Scenario and baseline.} Table~\ref{tab:params} lists the parameters; they are the
+guideline defaults, none was changed. The baseline (midterm) point is 50 static nodes; its seed-1
+runs are bit-identical to seed 1 of the same point in the final matrix.
+
+\begin{table}[H]
+\centering\small
+\caption{Simulation parameters (identical for the three protocols).}
+\label{tab:params}
+\begin{tabular}{ll}
+\toprule
+Parameter & Value \\
+\midrule
+Simulator & ns-3.48, optimized build, Ubuntu 26.04 on WSL2 \\
+Area, radio range & \(500 \times 500\) m (fixed), 100 m (\texttt{RangePropagationLossModel}) \\
+PHY / MAC & IEEE 802.11g ERP-OFDM 6 Mbps (\texttt{ConstantRateWifiManager}), ad hoc DCF \\
+Nodes (neighbours \(k\)) & 25 (3.1), 50 (6.3), 100 (12.6) \\
+Mobility & static, or RandomWaypoint, \(v \in \{1, 10\}\) m/s, pause 2 s \\
+Routing & AODV, OLSR, DSDV with ns-3 default parameters \\
+Traffic (core) & 10 UDP flows, random pairs fixed per seed, 128 B, 2 packets/s (CBR) \\
+Offered load & 20 packets/s = 20.48 kbit/s (UDP payload), 24.96 kbit/s at IP level \\
+Traffic (Ext.\ C) & 30 packets at 10 Hz every 30 s per flow (average 10 packets/s in total) \\
+Duration & 200 s simulated; sources start in \([1, 2]\) s, stop at 199 s \\
+Warm-up & first 20 s discarded \(\to\) 180 s measured, 3580 packets offered per run \\
+Seeds & \texttt{RngSeed} = 12345, \texttt{RngRun} = 1--5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Core matrix.} One factor at a time: density sweep \{25, 50, 100\} nodes at 0 m/s and
+speed sweep \{1, 10\} m/s at 50 nodes (the 50-node static point is shared), i.e.\ 5 points
+\(\times\) 3 protocols \(\times\) 5 seeds = \textbf{75 runs, all completed}. The two extensions repeat
+the same 75 runs, with energy accounting (B) and with bursty traffic (C). The full matrix took
+154 s of wall time with 22 parallel runs; a single 100-node DSDV run, the slowest, takes about
+2.5 min under that load (Appendix~\ref{app:times}).
+
+\paragraph{KPIs.} All KPIs are computed per run, over the measurement window (packets sent at
+\(t \ge 20\) s):
+\begin{itemize}
+  \item \textbf{PDR} (\%) = data packets received at the sinks / data packets offered by the sources.
+        Packets refused at the source (no route) count as lost.
+  \item \textbf{PDR over connected packets}, \(\text{PDR}_\text{conn}\) (\%) = the same, counting only
+        packets sent while source and sink were in the same connected component of the unit-disk
+        graph (BFS on the positions of the last snapshot before the send time). It separates
+        losses caused by the topology from losses caused by the protocol; \textbf{connected share}
+        = fraction of the offered packets that had a path.
+  \item \textbf{End-to-end delay} (ms) = \(t_\text{rx} - t_\text{tx}\) of every received packet, both
+        in simulated time; reported as mean, median (p50) and 95th percentile (p95), p99 only for
+        runs with at least 1000 received packets.
+  \item \textbf{Jitter} (ms) = mean \(|d_i - d_{i-1}|\) over consecutive received packets of a flow,
+        averaged over the flows.
+  \item \textbf{Normalized routing load} NRL = routing control packets transmitted by all nodes
+        (originated and forwarded) / data packets delivered (dimensionless). Also reported in
+        bytes (control bytes at IP level / delivered payload bytes) and as control bit rate (kbit/s).
+  \item \textbf{Average hop count} = mean of \(65 - \text{TTL}\) over the delivered packets.
+  \item \textbf{Throughput per flow} (kbit/s) = payload bits received per flow / 180 s.
+  \item \textbf{Energy} (Ext.\ B): \(E\) = radio energy of all nodes in the window (J);
+        \(E/\text{pkt}\) = \(E\) / delivered packets (J); energy above idle per packet =
+        \((E - n \cdot 3\,\text{V} \cdot 0.273\,\text{A} \cdot 180\,\text{s})\) / delivered packets (mJ).
+\end{itemize}
+
+\paragraph{Statistics.} The seed is the independent replication. For every protocol and point we
+report the mean over the five runs and the half-width of the 95\,\% confidence interval,
+\(\bar{x} \pm t_{0.975,4}\, s/\sqrt{5}\) with \(t_{0.975,4} = 2.776\)~\cite{jain}. Percentiles are
+computed per run and then averaged. No seed is discarded: partitioned seeds stay in the PDR and
+explain its wide intervals; \(\text{PDR}_\text{conn}\) shows the protocol effect without them.
+Every figure carries the offered load, duration and number of seeds.
+
+\paragraph{Warm-up.} Packets \emph{sent} before 20 s are excluded from both the sent and received
+counts (so the PDR cannot exceed the share of packets offered after the warm-up), and control
+packets before 20 s are ignored. Because DSDV converged slowly in the baseline, we repeated the
+whole analysis with a 40 s warm-up: the PDR changes by at most 1.9 percentage points (DSDV, 50
+nodes, 1 m/s), AODV and OLSR by at most 0.7 pp, p95 delay and NRL by less than 7\,\% (except AODV
+at 10 m/s, 219 \(\to\) 188 ms, inside its CI). Only DSDV's \emph{mean} delay depends on it (50
+static nodes: 31.1 \(\to\) 14.4 ms). We kept the guideline value of 20 s for every protocol and
+report DSDV's slow convergence as a result (Fig.~\ref{fig:pdrtime}) instead of hiding it.
+
+\paragraph{Logging and processing.} Every run writes the CSV files of Section~\ref{sec:design}
+(one line per data packet, control packet and delivered packet); the stdout of each run and its
+wall time are kept. \texttt{analyze\_matrix.py} reads only these logs (pandas) and writes the
+per-run and summary KPI tables, the figures (matplotlib) and the LaTeX tables included in this
+report; nothing is typed by hand.
+
+\paragraph{Sanity checks.} Two nodes in range, one flow, 30 s: 56/56 packets delivered, 1 hop,
+delay 0.336 ms as predicted by Eq.~\eqref{eq:floor}. Each control log contains only the port of
+the selected protocol. Exactly 3580 packets are offered after the warm-up in every core run.
+\texttt{\_hops.csv} has one line per received packet. Adding the hop and position logs and the
+extension options did not change a single byte of the data logs (\texttt{cmp} against earlier runs).

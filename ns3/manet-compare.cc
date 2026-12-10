@@ -25,7 +25,7 @@
  *           Use only for short validation runs: on every PHY state change the model cancels
  *           and re-schedules its "switch to off" event at the battery-depletion time (far after
  *           the end of the run); cancelled events stay in the scheduler until their time, so
- *           memory grows with the number of state changes (~1-2 GB per 100-node, 200 s run).
+ *           memory grows with the number of state changes (50 nodes, 60 s: 190 MB vs 56 MB).
  *   phy   = the same computation from the WifiPhyStateHelper "State" trace:
  *           E = V * sum(I_state * duration), same currents as WifiRadioEnergyModel
  *           (idle 0.273 A, CCA busy 0.273 A, Tx 0.380 A, Rx 0.313 A, switching 0.273 A,

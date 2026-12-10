@@ -39,6 +39,7 @@ fi
 
 echo "=== 4/4 analysis"
 python3 scripts/analyze_matrix.py results/matrix plots/matrix
+(cd scripts && python3 plot_topology.py ../results/matrix ../plots/matrix)
 if [ "$SKIP_EXT" != "1" ]; then
   python3 scripts/analyze_energy.py results/ext_energy plots/energy
   python3 scripts/analyze_burst.py results/ext_burst results/matrix plots/burst

@@ -21,5 +21,3 @@ python3 slides/build_final_slides.py slides/midterm.pptx /tmp/slide_figs slides/
 The numbers written on the slides are taken from `plots/*/kpis_summary.csv`,
 `plots/energy/energy_summary.csv`, `plots/burst/burst_vs_cbr.csv` and `NOTES.md`; update them in
 the script if the results change.
-
-Presenters: Lupu (slides 1-2, 4, 8, 12), Filimon (3, 5, 10, 15-16), Ermilios (6-7, 9, 11, 13-14).

@@ -140,6 +140,28 @@ Observations (to be explained in the report):
   Hypothesis: lost HELLOs/RREPs in collisions break the route to node 10 and the repeated route
   discoveries fail, so the packets expire in the AODV request queue. To check with `NS_LOG=AodvRoutingProtocol`.
 
+## Closed questions (2026-12-10, Ermilios)
+
+**Delay floor.** Median delay vs hop count over all static runs after the warm-up (joining
+`_rx.csv` and `_hops.csv`): 1 hop 0.336 ms, then exactly +0.396 ms per hop (2: 0.732, 3: 1.128,
+4: 1.525, 5: 1.921, 6: 2.317 ms), identical for the three protocols. It matches 802.11g ERP-OFDM
+at 6 Mbps with an idle channel: data frame 128 + 8 UDP + 20 IP + 8 LLC + 24 MAC + 4 FCS = 192 B ->
+16 + 1536 + 6 bits = 65 OFDM symbols x 4 us = 260 us + 20 us preamble/SIGNAL + 6 us signal
+extension = 286 us; first hop = DIFS (10 + 2 x 20 us long slot = 50 us) + 286 us = 336 us; each
+further hop adds SIFS 10 + ACK 50 (14 B -> 6 symbols + 20 + 6 us) + DIFS 50 + 286 = 396 us. So
+the p50 of 1.92 ms at the midterm baseline is simply the 5-hop path without queueing or backoff;
+the protocols differ only in the tail (p95) and in the hop count.
+
+**Source drops.** Only OLSR drops packets at the source (25 220 over the matrix; AODV and DSDV 0).
+Per run, OLSR's `src_drops` = packets of the flows that never deliver (partitioned destination)
++ 3 to 190 more (route not yet known / lost). AODV and DSDV accept the packet in their own request
+queue while they look for a route and drop it later inside the routing module, so the socket
+`Send` never fails. The PDR is not affected (every offered packet is counted), only where the
+packet is lost.
+
+**Control packet size** (mean IP bytes, after the warm-up): AODV 48-50 B, DSDV 64-69 B, OLSR 81 B
+(25 nodes) to 275 B (100 nodes: HELLO with all neighbours + TC). Fewest packets != fewest bytes.
+
 ## Extension B -- radio energy (`--energy=phy`, 75 runs, `scripts/analyze_energy.py`)
 
 Decision (2026-12-10, Lupu): the first batch with the ns-3 energy module (`BasicEnergySource` +
@@ -241,8 +263,6 @@ matrix: 73 MB. The wall time of every run is in `_summary.csv` (`wall_s`).
 |-------|-------|--------|
 | AODV outages in connected static networks: confirm the cause with AODV logging (50 nodes, seed 5) | Lupu, Ermilios | before final |
 | `analyze_midterm.py`: `dead_flows` assumes 10 flows; read the number from `_summary.csv` | Ermilios | week 8 |
-| Verify the source-drop hypothesis (OLSR 524, AODV/DSDV 0) per flow (NRL in bytes: done, `nrl_bytes`) | Ermilios | before final |
-| Explain the delay floor p50 = 1.92 ms (identical for all protocols) from 802.11g timing and hop count | all | before final |
 
 ## Progress log
 

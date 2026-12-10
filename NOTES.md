@@ -140,6 +140,76 @@ Observations (to be explained in the report):
   Hypothesis: lost HELLOs/RREPs in collisions break the route to node 10 and the repeated route
   discoveries fail, so the packets expire in the AODV request queue. To check with `NS_LOG=AodvRoutingProtocol`.
 
+## Extension B -- radio energy (`--energy=phy`, 75 runs, `scripts/analyze_energy.py`)
+
+Decision (2026-12-10, Lupu): the first batch with the ns-3 energy module (`BasicEnergySource` +
+`WifiRadioEnergyModel`) froze WSL: 13.5 GB of the 15 GB of the WSL VM with 22 parallel runs (about
+0.6 GB per run on average, growing during the run); `wsl --terminate Ubuntu` was needed. Cause, from `wifi-radio-energy-model.cc` (lines
+295-297): at every PHY state change the model cancels and re-schedules its "switch to off" event at
+the battery-depletion time (remaining energy / power, ~8000 s for 1e4 J); a cancelled ns-3 event
+stays in the scheduler until its time, which is never reached in a 200 s run. Measured: 50 nodes,
+60 s: 190 MB with the model vs 56 MB without. Fix: `--energy=phy` computes exactly the same sum,
+E = V x sum(I_state x duration), from the `WifiPhyStateHelper` `State` trace with the model's default
+currents. Validation (50 nodes, seed 3, 60 s, AODV/OLSR/DSDV x 0 and 10 m/s = 6 runs): per-node
+energy identical to `--energy=model` in all 6 significant digits written; 100 nodes, 200 s: 64 MB.
+Data logs with `--energy=phy` are identical to the core matrix (`cmp`).
+
+Results (window 20-200 s, mean over 5 seeds):
+
+| Point | Protocol | J / delivered pkt | mJ above idle / pkt | above idle % of total |
+|-------|----------|------------------:|--------------------:|----------------------:|
+| 25 n, 0 m/s | AODV / OLSR / DSDV | 4.47 / 4.46 / 4.50 | 4.96 / 2.93 / 2.13 | 0.13 / 0.09 / 0.07 |
+| 50 n, 0 m/s | AODV / OLSR / DSDV | 2.78 / 2.66 / 2.82 | 4.84 / 5.25 / 6.53 | 0.17 / 0.20 / 0.24 |
+| 100 n, 0 m/s | AODV / OLSR / DSDV | 4.37 / 4.14 / 4.17 | 13.5 / 20.5 / 32.5 | 0.31 / 0.50 / 0.78 |
+| 50 n, 1 m/s | AODV / OLSR / DSDV | 2.38 / 2.55 / 2.76 | 7.43 / 8.23 / 11.6 | 0.31 / 0.33 / 0.42 |
+| 50 n, 10 m/s | AODV / OLSR / DSDV | 3.51 / 9.47 / 9.87 | 18.2 / 31.2 / 42.7 | 0.52 / 0.33 / 0.43 |
+
+* **Idle listening dominates**: every radio draws 0.273 A x 3 V = 0.819 W just by listening; Tx/Rx
+  add less than 1 % (power per node 0.820-0.825 W at every point). J per delivered packet is
+  therefore ~ (n x 0.819 W x 180 s) / delivered packets: it follows the PDR and the node count,
+  not the protocol (e.g. 10 m/s: OLSR/DSDV ~9.5 J vs AODV 3.5 J only because they deliver less).
+* **Energy above idle separates the protocols**: it is the cost of the control traffic and of the
+  forwarding. DSDV is the most expensive whenever the network is dense or mobile (100 nodes: 32.5 mJ
+  per packet vs 13.5 mJ for AODV); AODV is the cheapest except in the sparse 25-node network, where
+  its HELLOs (1 s) cost more than the OLSR/DSDV updates for the few packets that are delivered.
+* With a real MAC power-save (sleep 0.033 A) the idle share would fall and the protocol
+  differences would matter much more -- out of scope (ad-hoc 802.11 in ns-3 has no PSM).
+
+## Extension C -- bursty traffic (`--traffic=burst`, 75 runs, `scripts/analyze_burst.py`)
+
+Each flow sends 10 pkt/s for 3 s every 30 s (30 packets per burst, 100 ms apart), first burst at
+the random start time of the flow. The 10 flows start within [1, 2] s, so their bursts overlap:
+100 pkt/s on the channel during 3 s, then 27 s of silence (average 10 pkt/s, half the CBR load).
+Same points, seeds and warm-up as the core matrix; 1800 packets offered per run after the warm-up.
+
+| Point | Protocol | PDR CBR -> burst (%) | p95 delay CBR -> burst (ms) |
+|-------|----------|---------------------:|----------------------------:|
+| 50 n, 0 m/s | AODV | 76.1 -> 76.9 | 2.9 -> 504 |
+|             | OLSR | 80.0 -> 79.9 | 2.4 -> 2.4 |
+|             | DSDV | 76.3 -> 75.5 | 3.4 -> 3.3 |
+| 100 n, 0 m/s | AODV | 94.7 -> 88.0 | 4.4 -> 479 |
+|             | OLSR | 100.0 -> 99.6 | 3.7 -> 2.8 |
+|             | DSDV | 99.4 -> 98.0 | 9.4 -> 9.3 |
+| 50 n, 10 m/s | AODV | 59.3 -> 59.1 | 219 -> 1116 |
+|             | OLSR | 22.7 -> 20.7 | 18.2 -> 13.9 |
+|             | DSDV | 21.8 -> 23.9 | 22.4 -> 7.8 |
+
+* **Bursts hurt the reactive protocol.** AODV's p95 delay grows by two orders of magnitude at
+  every point (0.2-1.1 s): the 27 s silence is longer than the AODV `ActiveRouteTimeout` (3 s, ns-3
+  default), so the route has expired when the next burst starts and the first packets wait in the
+  queue for a new route discovery. `fig_burst_position_n50_s0`: the first packet of a burst waits
+  ~410 ms on average, the delay falls packet by packet and reaches the CBR value (~1.5 ms) after
+  ~20 packets (2 s); PDR dips to 91 % around the 4th packet. At 100 nodes the RREQ floods of the 10
+  flows coincide and PDR drops from 94.7 % to 88.0 %.
+* **Proactive protocols do not care**: OLSR keeps its routes during the silence, its PDR and p95
+  are unchanged (OLSR: 1.5 ms after the 3rd packet). DSDV: the first ~6 packets of a burst wait
+  100-300 ms, afterwards ~1.7 ms; its p95 is unchanged because these are 20 % of the packets of
+  a few flows only. Cause not verified (hypothesis: buffered packets of routes that were
+  invalidated during the silence, DSDV `SettlingTime` 5 s).
+* NRL rises for every protocol only because fewer data packets are delivered for the same
+  periodic control traffic (control kbit/s is unchanged for OLSR/DSDV, lower for AODV since it
+  only sends RREQs when there is traffic).
+
 ## Measured run times (WSL2, ns-3.48 optimized)
 
 Single runs (nothing else running):

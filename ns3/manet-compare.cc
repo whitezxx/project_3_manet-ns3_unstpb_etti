@@ -14,15 +14,24 @@
  *                       (flow, seq, t_tx, t_rx, ttl, hops); hops = DefaultTtl + 1 - ttl
  *   <tag>_pos.csv       node positions (t, node, x, y): once at t = 0 for a static run,
  *                       every --posInterval seconds for a mobile run
- *   <tag>_energy.csv    only with --energy=1: cumulative radio energy per node (t, node, energy_J),
- *                       every 10 s and at the end of the run
+ *   <tag>_energy.csv    only with --energy=phy|model: cumulative radio energy per node
+ *                       (t, node, energy_J), every 10 s and at the end of the run
  *
  * Traffic (--traffic): cbr   = pktRate packets/s per flow for the whole run (core matrix);
  *                      burst = Extension C: burstRate packets/s for burstOn s every burstPeriod s,
  *                              first burst at the random start time of the flow.
- * Energy  (--energy=1): Extension B, BasicEnergySource + WifiRadioEnergyModel on every node.
- *                       Neither option changes the random streams: with the defaults
- *                       (cbr, energy off) the output is identical to the core matrix.
+ * Energy  (--energy):  Extension B.
+ *   model = ns-3 energy module: BasicEnergySource + WifiRadioEnergyModel on every node.
+ *           Use only for short validation runs: on every PHY state change the model cancels
+ *           and re-schedules its "switch to off" event at the battery-depletion time (far after
+ *           the end of the run); cancelled events stay in the scheduler until their time, so
+ *           memory grows with the number of state changes (~1-2 GB per 100-node, 200 s run).
+ *   phy   = the same computation from the WifiPhyStateHelper "State" trace:
+ *           E = V * sum(I_state * duration), same currents as WifiRadioEnergyModel
+ *           (idle 0.273 A, CCA busy 0.273 A, Tx 0.380 A, Rx 0.313 A, switching 0.273 A,
+ *           sleep 0.033 A, V = 3 V). Constant memory; validated against `model`.
+ * Neither option changes the random streams: with the defaults (cbr, energy none) the output
+ * is identical to the core matrix.
  *
  * tag = <protocol>_n<nodes>_s<speed>_r<run>
  */
@@ -46,6 +55,7 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 using namespace ns3;
 
@@ -76,7 +86,59 @@ uint64_t g_ctrlBytes = 0;
 uint64_t g_srcDrops = 0;
 
 std::ofstream g_energyLog;
-energy::DeviceEnergyModelContainer g_radioModels; // one WifiRadioEnergyModel per node
+std::string g_energyMode = "none";               // none | model | phy
+energy::DeviceEnergyModelContainer g_radioModels; // --energy=model: one WifiRadioEnergyModel per node
+
+// --energy=phy: radio energy from the PHY state trace, with the WifiRadioEnergyModel defaults
+const double E_VOLTAGE = 3.0; // V, BasicEnergySupplyVoltageV
+std::vector<double> g_phyEnergyJ;          // energy of the completed state periods, per node
+std::vector<Time> g_phyLastEnd;            // end of the last reported period, per node
+std::vector<Ptr<WifiPhy>> g_phys;          // PHY of each node, to read the current state
+
+double StateCurrentA(WifiPhyState s)
+{
+    switch (s)
+    {
+    case WifiPhyState::IDLE:
+        return 0.273;
+    case WifiPhyState::CCA_BUSY:
+        return 0.273;
+    case WifiPhyState::TX:
+        return 0.380;
+    case WifiPhyState::RX:
+        return 0.313;
+    case WifiPhyState::SWITCHING:
+        return 0.273;
+    case WifiPhyState::SLEEP:
+        return 0.033;
+    default:
+        return 0.0; // OFF
+    }
+}
+
+// WifiPhyStateHelper "State": one call per state period (TX is reported when it starts)
+void PhyState(uint32_t node, Time start, Time duration, WifiPhyState state)
+{
+    g_phyEnergyJ[node] += E_VOLTAGE * StateCurrentA(state) * duration.GetSeconds();
+    g_phyLastEnd[node] = Max(g_phyLastEnd[node], start + duration);
+}
+
+// Cumulative radio energy of one node at the current time
+double NodeEnergyJ(uint32_t i)
+{
+    if (g_energyMode == "model")
+    {
+        return g_radioModels.Get(i)->GetTotalEnergyConsumption();
+    }
+    // completed periods + the running one (not reported yet) in the current state
+    double e = g_phyEnergyJ[i];
+    Time open = Simulator::Now() - g_phyLastEnd[i];
+    if (open.IsStrictlyPositive())
+    {
+        e += E_VOLTAGE * StateCurrentA(g_phys[i]->GetState()->GetState()) * open.GetSeconds();
+    }
+    return e;
+}
 
 // Send one data packet now: header with seq + send time, logged in _tx.csv.
 void SendOne(uint32_t flowId, Ptr<Socket> sock, uint32_t seq, uint32_t size)
@@ -170,10 +232,9 @@ void IpLocalDeliver(const Ipv4Header& ip, Ptr<const Packet> p, uint32_t /*iface*
 // Cumulative radio energy of every node (Extension B).
 void LogEnergy(Time interval, Time stop)
 {
-    for (uint32_t i = 0; i < g_radioModels.GetN(); ++i)
+    for (uint32_t i = 0; i < NodeList::GetNNodes(); ++i)
     {
-        g_energyLog << Simulator::Now().GetSeconds() << ',' << i << ','
-                    << g_radioModels.Get(i)->GetTotalEnergyConsumption() << '\n';
+        g_energyLog << Simulator::Now().GetSeconds() << ',' << i << ',' << NodeEnergyJ(i) << '\n';
     }
     if (Simulator::Now() + interval < stop)
     {
@@ -215,7 +276,7 @@ int main(int argc, char* argv[])
     double burstRate = 10.0;   // packets/s per flow during a burst (Extension C)
     double burstOn = 3.0;      // s, burst duration
     double burstPeriod = 30.0; // s, one burst every burstPeriod
-    bool useEnergy = false;    // Extension B
+    std::string energyMode = "none"; // Extension B: none | phy | model
     double initialEnergy = 1e4; // J per node: large enough that no node runs out in 200 s
     std::string outDir = "results";
 
@@ -236,7 +297,7 @@ int main(int argc, char* argv[])
     cmd.AddValue("burstRate", "packets/s per flow during a burst", burstRate);
     cmd.AddValue("burstOn", "burst duration in s", burstOn);
     cmd.AddValue("burstPeriod", "time between burst starts in s", burstPeriod);
-    cmd.AddValue("energy", "install the Wi-Fi radio energy model (Extension B)", useEnergy);
+    cmd.AddValue("energy", "radio energy (Extension B): none | phy | model", energyMode);
     cmd.AddValue("initialEnergy", "initial energy per node in J", initialEnergy);
     cmd.Parse(argc, argv);
     g_nFlows = nFlows;
@@ -244,6 +305,12 @@ int main(int argc, char* argv[])
     {
         NS_FATAL_ERROR("unknown traffic: " << traffic << " (use cbr or burst)");
     }
+    if (energyMode != "none" && energyMode != "phy" && energyMode != "model")
+    {
+        NS_FATAL_ERROR("unknown energy mode: " << energyMode << " (use none, phy or model)");
+    }
+    g_energyMode = energyMode;
+    const bool useEnergy = energyMode != "none";
 
     if(pause < 0.0)
     {
@@ -330,13 +397,27 @@ int main(int argc, char* argv[])
     mobility.AssignStreams(nodes, 300000);
 
     // ---------------- energy (Extension B): no random variables, so the streams are unchanged
-    if (useEnergy)
+    if (energyMode == "model")
     {
         BasicEnergySourceHelper sourceHelper;
         sourceHelper.Set("BasicEnergySourceInitialEnergyJ", DoubleValue(initialEnergy));
         energy::EnergySourceContainer sources = sourceHelper.Install(nodes);
         WifiRadioEnergyModelHelper radioHelper; // ns-3 default currents, 3 V supply
         g_radioModels = radioHelper.Install(devices, sources);
+    }
+    else if (energyMode == "phy")
+    {
+        g_phyEnergyJ.assign(nNodes, 0.0);
+        g_phyLastEnd.assign(nNodes, Seconds(0));
+        for (uint32_t i = 0; i < nNodes; ++i)
+        {
+            Ptr<WifiPhy> phy = DynamicCast<WifiNetDevice>(devices.Get(i))->GetPhy();
+            g_phys.push_back(phy);
+            phy->GetState()->TraceConnectWithoutContext("State", MakeBoundCallback(&PhyState, i));
+        }
+    }
+    if (useEnergy)
+    {
         g_energyLog.open(base + "_energy.csv");
         g_energyLog << "t,node,energy_J\n";
         Simulator::Schedule(Seconds(0.0), &LogEnergy, Seconds(10.0), Seconds(totalTime));
@@ -459,10 +540,10 @@ int main(int argc, char* argv[])
     if (useEnergy)
     {
         // final values at t = totalTime (events at exactly totalTime are not executed)
-        for (uint32_t i = 0; i < g_radioModels.GetN(); ++i)
+        for (uint32_t i = 0; i < nNodes; ++i)
         {
-            g_energyLog << Simulator::Now().GetSeconds() << ',' << i << ','
-                        << g_radioModels.Get(i)->GetTotalEnergyConsumption() << '\n';
+            g_energyLog << Simulator::Now().GetSeconds() << ',' << i << ',' << NodeEnergyJ(i)
+                        << '\n';
         }
         g_energyLog.close();
     }
@@ -495,15 +576,16 @@ int main(int argc, char* argv[])
         std::chrono::duration<double>(std::chrono::steady_clock::now() - wallStart).count();
     std::ofstream sum(base + "_summary.csv");
     double energyJ = 0.0;
-    for (uint32_t i = 0; i < g_radioModels.GetN(); ++i)
+    for (uint32_t i = 0; useEnergy && i < nNodes; ++i)
     {
-        energyJ += g_radioModels.Get(i)->GetTotalEnergyConsumption();
+        energyJ += NodeEnergyJ(i);
     }
     sum << "protocol,nodes,speed,run,sim_time,flows,app_tx,app_rx,src_drops,ctrl_pkts,ctrl_bytes,"
-           "wall_s,traffic,energy_J\n";
+           "wall_s,traffic,energy_mode,energy_J\n";
     sum << protocol << ',' << nNodes << ',' << speed << ',' << run << ',' << totalTime << ','
         << nFlows << ',' << g_appTx << ',' << g_appRx << ',' << g_srcDrops << ',' << g_ctrlPkts
-        << ',' << g_ctrlBytes << ',' << wall << ',' << traffic << ',' << energyJ << '\n';
+        << ',' << g_ctrlBytes << ',' << wall << ',' << traffic << ',' << energyMode << ','
+        << energyJ << '\n';
     sum.close();
 
     std::cout << tag.str() << "  tx=" << g_appTx << " rx=" << g_appRx

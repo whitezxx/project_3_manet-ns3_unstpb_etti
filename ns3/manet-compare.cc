@@ -14,6 +14,15 @@
  *                       (flow, seq, t_tx, t_rx, ttl, hops); hops = DefaultTtl + 1 - ttl
  *   <tag>_pos.csv       node positions (t, node, x, y): once at t = 0 for a static run,
  *                       every --posInterval seconds for a mobile run
+ *   <tag>_energy.csv    only with --energy=1: cumulative radio energy per node (t, node, energy_J),
+ *                       every 10 s and at the end of the run
+ *
+ * Traffic (--traffic): cbr   = pktRate packets/s per flow for the whole run (core matrix);
+ *                      burst = Extension C: burstRate packets/s for burstOn s every burstPeriod s,
+ *                              first burst at the random start time of the flow.
+ * Energy  (--energy=1): Extension B, BasicEnergySource + WifiRadioEnergyModel on every node.
+ *                       Neither option changes the random streams: with the defaults
+ *                       (cbr, energy off) the output is identical to the core matrix.
  *
  * tag = <protocol>_n<nodes>_s<speed>_r<run>
  */
@@ -22,14 +31,17 @@
 #include "ns3/applications-module.h"
 #include "ns3/core-module.h"
 #include "ns3/dsdv-module.h"
+#include "ns3/energy-module.h"
 #include "ns3/flow-monitor-module.h"
 #include "ns3/internet-module.h"
 #include "ns3/mobility-module.h"
 #include "ns3/network-module.h"
 #include "ns3/olsr-module.h"
 #include "ns3/wifi-module.h"
+#include "ns3/wifi-radio-energy-model-helper.h"
 
 #include <chrono>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -61,10 +73,13 @@ uint64_t g_appTx = 0;
 uint64_t g_appRx = 0;
 uint64_t g_ctrlPkts = 0;
 uint64_t g_ctrlBytes = 0;
-uint64_t g_srcDrops = 0; 
+uint64_t g_srcDrops = 0;
 
-// Constant-bit-rate sender. One packet every `interval`, whatever the routing state.
-void CbrSend(uint32_t flowId, Ptr<Socket> sock, uint32_t seq, uint32_t size, Time interval, Time stop)
+std::ofstream g_energyLog;
+energy::DeviceEnergyModelContainer g_radioModels; // one WifiRadioEnergyModel per node
+
+// Send one data packet now: header with seq + send time, logged in _tx.csv.
+void SendOne(uint32_t flowId, Ptr<Socket> sock, uint32_t seq, uint32_t size)
 {
     SeqTsSizeHeader h; // timestamp = Simulator::Now(), set by the constructor
     h.SetSeq(seq);
@@ -78,6 +93,12 @@ void CbrSend(uint32_t flowId, Ptr<Socket> sock, uint32_t seq, uint32_t size, Tim
     {
         g_srcDrops++;
     }
+}
+
+// Constant-bit-rate sender. One packet every `interval`, whatever the routing state.
+void CbrSend(uint32_t flowId, Ptr<Socket> sock, uint32_t seq, uint32_t size, Time interval, Time stop)
+{
+    SendOne(flowId, sock, seq, size);
     if (Simulator::Now() + interval < stop)
     {
         Simulator::Schedule(interval, &CbrSend, flowId, sock, seq + 1, size, interval, stop);
@@ -146,6 +167,20 @@ void IpLocalDeliver(const Ipv4Header& ip, Ptr<const Packet> p, uint32_t /*iface*
              << (g_defaultTtl + 1 - ttl) << '\n';
 }
 
+// Cumulative radio energy of every node (Extension B).
+void LogEnergy(Time interval, Time stop)
+{
+    for (uint32_t i = 0; i < g_radioModels.GetN(); ++i)
+    {
+        g_energyLog << Simulator::Now().GetSeconds() << ',' << i << ','
+                    << g_radioModels.Get(i)->GetTotalEnergyConsumption() << '\n';
+    }
+    if (Simulator::Now() + interval < stop)
+    {
+        Simulator::Schedule(interval, &LogEnergy, interval, stop);
+    }
+}
+
 // Positions of all nodes; used offline to check connectivity (unit-disk graph, BFS).
 void LogPositions(NodeContainer nodes, Time interval, Time stop)
 {
@@ -176,6 +211,12 @@ int main(int argc, char* argv[])
     double range = 100.0;     // m
     double pause = 2.0;       // s
     double posInterval = 1.0; // s, position log period for mobile runs
+    std::string traffic = "cbr";
+    double burstRate = 10.0;   // packets/s per flow during a burst (Extension C)
+    double burstOn = 3.0;      // s, burst duration
+    double burstPeriod = 30.0; // s, one burst every burstPeriod
+    bool useEnergy = false;    // Extension B
+    double initialEnergy = 1e4; // J per node: large enough that no node runs out in 200 s
     std::string outDir = "results";
 
     CommandLine cmd(__FILE__);
@@ -191,8 +232,18 @@ int main(int argc, char* argv[])
     cmd.AddValue("range", "radio range in m", range);
     cmd.AddValue("outDir", "output directory (must exist)", outDir);
     cmd.AddValue("posInterval", "position log period in s for mobile runs", posInterval);
+    cmd.AddValue("traffic", "cbr | burst", traffic);
+    cmd.AddValue("burstRate", "packets/s per flow during a burst", burstRate);
+    cmd.AddValue("burstOn", "burst duration in s", burstOn);
+    cmd.AddValue("burstPeriod", "time between burst starts in s", burstPeriod);
+    cmd.AddValue("energy", "install the Wi-Fi radio energy model (Extension B)", useEnergy);
+    cmd.AddValue("initialEnergy", "initial energy per node in J", initialEnergy);
     cmd.Parse(argc, argv);
     g_nFlows = nFlows;
+    if (traffic != "cbr" && traffic != "burst")
+    {
+        NS_FATAL_ERROR("unknown traffic: " << traffic << " (use cbr or burst)");
+    }
 
     if(pause < 0.0)
     {
@@ -278,6 +329,19 @@ int main(int argc, char* argv[])
     mobility.Install(nodes);
     mobility.AssignStreams(nodes, 300000);
 
+    // ---------------- energy (Extension B): no random variables, so the streams are unchanged
+    if (useEnergy)
+    {
+        BasicEnergySourceHelper sourceHelper;
+        sourceHelper.Set("BasicEnergySourceInitialEnergyJ", DoubleValue(initialEnergy));
+        energy::EnergySourceContainer sources = sourceHelper.Install(nodes);
+        WifiRadioEnergyModelHelper radioHelper; // ns-3 default currents, 3 V supply
+        g_radioModels = radioHelper.Install(devices, sources);
+        g_energyLog.open(base + "_energy.csv");
+        g_energyLog << "t,node,energy_J\n";
+        Simulator::Schedule(Seconds(0.0), &LogEnergy, Seconds(10.0), Seconds(totalTime));
+    }
+
     // position log: static nodes once at t = 0, mobile nodes every posInterval seconds
     Simulator::Schedule(Seconds(0.0),
                         &LogPositions,
@@ -346,7 +410,28 @@ int main(int argc, char* argv[])
         sock->Bind();
         sock->Connect(InetSocketAddress(ifaces.GetAddress(dst), port));
         double start = startRv->GetValue(1.0, 2.0); // random start: flows not synchronized
-        Simulator::Schedule(Seconds(start), &CbrSend, i, sock, 0u, pktSize, interval, stop);
+        if (traffic == "cbr")
+        {
+            Simulator::Schedule(Seconds(start), &CbrSend, i, sock, 0u, pktSize, interval, stop);
+        }
+        else
+        {
+            // bursts: burstRate packets/s for burstOn s, every burstPeriod s, until `stop`
+            uint32_t perBurst = static_cast<uint32_t>(std::lround(burstRate * burstOn));
+            uint32_t seq = 0;
+            for (double b = start; b < stop.GetSeconds(); b += burstPeriod)
+            {
+                for (uint32_t j = 0; j < perBurst; ++j)
+                {
+                    double t = b + j / burstRate;
+                    if (t >= stop.GetSeconds())
+                    {
+                        break;
+                    }
+                    Simulator::Schedule(Seconds(t), &SendOne, i, sock, seq++, pktSize);
+                }
+            }
+        }
 
         flowsLog << i << ',' << src << ',' << dst << ',' << start << '\n';
     }
@@ -371,6 +456,17 @@ int main(int argc, char* argv[])
     Simulator::Run();
 
     // ---------------- FlowMonitor: XML (raw) + CSV (data flows only)
+    if (useEnergy)
+    {
+        // final values at t = totalTime (events at exactly totalTime are not executed)
+        for (uint32_t i = 0; i < g_radioModels.GetN(); ++i)
+        {
+            g_energyLog << Simulator::Now().GetSeconds() << ',' << i << ','
+                        << g_radioModels.Get(i)->GetTotalEnergyConsumption() << '\n';
+        }
+        g_energyLog.close();
+    }
+
     monitor->CheckForLostPackets();
     monitor->SerializeToXmlFile(base + "_flowmon.xml", false, false);
     Ptr<Ipv4FlowClassifier> classifier = DynamicCast<Ipv4FlowClassifier>(fmHelper.GetClassifier());
@@ -398,11 +494,16 @@ int main(int argc, char* argv[])
     double wall =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - wallStart).count();
     std::ofstream sum(base + "_summary.csv");
+    double energyJ = 0.0;
+    for (uint32_t i = 0; i < g_radioModels.GetN(); ++i)
+    {
+        energyJ += g_radioModels.Get(i)->GetTotalEnergyConsumption();
+    }
     sum << "protocol,nodes,speed,run,sim_time,flows,app_tx,app_rx,src_drops,ctrl_pkts,ctrl_bytes,"
-           "wall_s\n";
+           "wall_s,traffic,energy_J\n";
     sum << protocol << ',' << nNodes << ',' << speed << ',' << run << ',' << totalTime << ','
         << nFlows << ',' << g_appTx << ',' << g_appRx << ',' << g_srcDrops << ',' << g_ctrlPkts
-        << ',' << g_ctrlBytes << ',' << wall << '\n';
+        << ',' << g_ctrlBytes << ',' << wall << ',' << traffic << ',' << energyJ << '\n';
     sum.close();
 
     std::cout << tag.str() << "  tx=" << g_appTx << " rx=" << g_appRx

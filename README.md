@@ -17,7 +17,8 @@ hop count, under different node densities and speeds.
 * Extension B (radio energy per delivered packet): 75 runs;
 * Extension C (bursty traffic, 10 Hz for 3 s every 30 s): 75 runs;
 * every number, figure and table is produced from the raw CSV logs by **one command**
-  (`reproduce_all.sh`); the raw logs are versioned in `raw_logs/` (22 MB compressed).
+  (`reproduce_all.sh`); the raw logs are versioned in `raw_logs/` (compressed `tar.xz`);
+* diagnosis of AODV's static losses (ARP dead entries) with an ns-3 debug build: `diag/`.
 
 The final report is in [`report/`](report/), the decision log and all measured details in
 [`NOTES.md`](NOTES.md).
@@ -55,7 +56,7 @@ NS3_DIR=~/project_dc/ns-3-dev ./reproduce_all.sh
 ```
 
 The script links `ns3/manet-compare.cc` into `<ns-3>/scratch/`, builds it once, runs the
-three batches (core matrix, energy, burst: 225 simulations, 22 in parallel), checks that every
+four batches (core matrix, energy, burst, ARP diagnostic: 300 simulations, 22 in parallel), checks that every
 protocol saw the same flow table at every point and seed, and runs the three analysis scripts.
 **About 6-8 minutes** on 12 cores (core matrix alone: 154 s). Peak memory: < 100 MB per
 simulation.
@@ -135,13 +136,15 @@ These runs are bit-identical to seed 1 of the 50-node static point of the core m
 |-------------------------------|----------------------------------------------------------------|-------|
 | `ns3/manet-compare.cc`        | ns-3 scenario program (linked into `<ns-3>/scratch/`)          | Lupu Gabriel-Irinel |
 | `run_matrix.sh`               | parallel, resumable batch for one matrix (75 runs)             | Filimon Alexandra-Elena |
-| `reproduce_all.sh`            | one command: three batches + all analyses                      | Filimon Alexandra-Elena |
+| `reproduce_all.sh`            | one command: four batches + all analyses                       | Filimon Alexandra-Elena |
+| `diag/investigate_aodv_arp.sh`, `diag/aodv_n50_s0_r5_evidence.log` | debug build + NS_LOG diagnosis of the AODV outages, log excerpts | Lupu Gabriel-Irinel |
+| `scripts/compare_arp_diag.py` | default vs ARP DeadTimeout 1 s comparison                       | Ermilios Ilias-Alexandros |
 | `run_midterm.sh`              | midterm baseline (build + 3 runs + analysis)                   | Filimon Alexandra-Elena |
 | `scripts/analyze_matrix.py`   | core-matrix KPIs, 95 % CIs, partitions, warm-up study, figures, LaTeX tables | Ermilios Ilias-Alexandros |
 | `scripts/analyze_energy.py`   | Extension B analysis                                           | Ermilios Ilias-Alexandros |
 | `scripts/analyze_burst.py`    | Extension C analysis                                           | Ermilios Ilias-Alexandros |
 | `scripts/analyze_midterm.py`  | midterm KPIs and plots                                         | Ermilios Ilias-Alexandros |
-| `raw_logs/`                   | raw logs of the three batches (`tar.xz`) + `SHA256SUMS`        | Filimon Alexandra-Elena |
+| `raw_logs/`                   | raw logs of the four batches (`tar.xz`) + `SHA256SUMS`         | Filimon Alexandra-Elena |
 | `NOTES.md`                    | decisions, sanity checks, results, measured run times          | all |
 | `roadmap/`, `slides/`, `report/` | roadmap, midterm + final slides (`slides/final.pptx`), final report (LaTeX + `report/main.pdf`) | all |
 
@@ -255,8 +258,11 @@ seeds (t = 2.776). Percentiles are per-run values averaged over the seeds.
   (cancelled "switch to off" events stay in the scheduler); 22 parallel runs exhausted the WSL
   memory. `--energy=phy` computes the same energy (validated: identical on 6 runs) with constant
   memory and is used for Extension B.
-* **AODV outages** in connected static networks (e.g. 50 nodes, seed 5: no packet to node 10 from
-  20 s to 105 s) are reported with a hypothesis in `NOTES.md`, not yet confirmed.
+* **ARP dead entries (ns-3 default `ArpCache::DeadTimeout` = 100 s).** AODV's losses in connected
+  static networks (e.g. 50 nodes, seed 5: no packet to node 10 until 105.6 s) come from ARP
+  requests that collide repeatedly, after which ARP drops every packet to that neighbour for 100 s.
+  Diagnosed with a debug build and `NS_LOG` (`diag/`, `NOTES.md`); with a 1 s dead timeout AODV
+  reaches 99.4-99.8 % over connected packets. The results keep the ns-3 defaults.
 * **Mixed runs.** The analysis scripts use *every* run in the results directory. Use a new
   directory for a different experiment.
 

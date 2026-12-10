@@ -27,7 +27,7 @@ KPI definitions (computed per run, after the warm-up, then averaged over seeds):
     delay_*      end-to-end delay t_rx - t_tx (ms): mean, p50, p95 (p99 only if >= 1000 samples)
     jitter       mean |d_i - d_(i-1)| over consecutive received packets of a flow, mean over flows (ms)
     nrl          routing control packets transmitted (all nodes, forwards included) / data packets delivered
-    nrl_bytes    routing control bytes (IP level) / data bytes delivered (UDP payload)
+    nrl_bytes    routing control bytes (IP level) / data bytes delivered (UDP payload, 128 B/packet)
     ctrl_kbps    routing control bit rate on the channel (kbit/s, IP level)
     hops         mean hop count of the delivered packets, from the IP TTL at the sink
     thr_flow     mean throughput per flow (kbit/s, UDP payload)
@@ -142,6 +142,9 @@ def kpis_of_one_run(base, meta, warmup, rng, conn_rows=None):
     measured = sim_time - warmup
 
     sent, received = len(tx), len(rx)
+    # _rx.csv "bytes" is the size seen by PacketSink AFTER it removed the 20 B SeqTsSizeHeader
+    # (108 for a 128 B packet): take the UDP payload size of each packet from _tx.csv instead.
+    rx = rx.drop(columns="bytes").merge(tx[["flow", "seq", "bytes"]], on=["flow", "seq"], how="left")
     rx = rx.sort_values(["flow", "seq"])
     jitter_per_flow = rx.groupby("flow")["delay_ms"].apply(lambda d: d.diff().abs().mean())
     data_bytes_rx = rx["bytes"].sum()

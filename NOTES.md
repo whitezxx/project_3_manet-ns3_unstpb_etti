@@ -28,6 +28,9 @@ regenerated with the scripts.
 | 2026-11-06 | all                       | Hop count from IP TTL at reception (planned) instead of FlowMonitor `avgHops` | FlowMonitor ignores the warm-up and `timesForwarded` also counts forwards of packets that were lost later. |
 | 2026-12-10 | Lupu Gabriel-Irinel       | Hop count implemented: `Ipv4L3Protocol/LocalDeliver` trace on every node, data ports only, `hops = DefaultTtl + 1 - TTL` (DefaultTtl = 64, read from the attribute) -> `_hops.csv` (flow, seq, t_tx, t_rx, ttl, hops) | Every forwarder decrements the TTL by one, so the TTL at the destination gives the path length of each delivered packet. `t_tx` comes from `SeqTsSizeHeader`, so the same warm-up filter as for `_rx.csv` applies. |
 | 2026-12-10 | Lupu Gabriel-Irinel       | Position log `_pos.csv` (t, node, x, y): once at t = 0 for static runs, every 1 s (`--posInterval`) for mobile runs | Needed to classify flows as reachable or partitioned (BFS on the 100 m unit-disk graph), so that partitioned seeds are reported and not discarded. |
+| 2026-12-10 | Ermilios Ilias-Alexandros | **Warm-up stays at 20 s** for all results; 40 s is reported as a sensitivity check (`warmup_sensitivity.csv`) | Measured on the 75 runs: 20 s -> 40 s changes the mean PDR by at most 1.9 pp (DSDV, 50 nodes, 1 m/s) and AODV/OLSR by at most 0.7 pp; p95 delay and NRL change by < 7 % except AODV at 10 m/s (p95 219 -> 188 ms, inside its CI). Only the DSDV *mean* delay and jitter depend on it (50 nodes static: 31.1 -> 14.4 ms), because DSDV buffers packets while its routes settle (`fig_pdr_time_n50_s0`: DSDV reaches its final PDR only at ~80 s). A longer warm-up would hide this slow convergence, which is a property of DSDV, not a measurement error; the guideline default (first 20 s of 200 s) is kept, the same for every protocol. |
+| 2026-12-10 | Ermilios Ilias-Alexandros | Partition classification: for every offered packet, BFS on the unit-disk graph (distance <= 100 m) at the last position snapshot before its send time. New KPIs `conn_share` (% of offered packets with a path) and `pdr_conn` (PDR over those packets only) | `RangePropagationLossModel` makes connectivity a pure function of positions. Separates losses caused by the topology (no path exists) from losses caused by the routing protocol. No seed is discarded: the plain PDR is still reported. For mobile runs the 1 s snapshot is an approximation. |
+| 2026-12-10 | Ermilios Ilias-Alexandros | Statistics: KPI computed per run, then mean +/- t_{0.975,n-1} s / sqrt(n) over the 5 seeds; delay p50/p95 are per-run percentiles averaged over seeds; p99 only from runs with >= 1000 delivered packets; delay and jitter plotted on a log axis | The seed is the independent replication, not the packet. Delay spans 1 ms to 2.5 s between points. |
 | 2026-12-10 | Filimon Alexandra-Elena   | `run_matrix.sh`: builds once, then calls the binary directly with `xargs -P` (default: cores - 2 = 22 parallel runs); a run counts as finished only when `<tag>.done` exists (written after exit code 0), unfinished runs are deleted and repeated; slowest points first | `./ns3 run` in parallel would re-check the build on every call. The `.done` marker makes the batch resumable after a crash or a closed WSL session without mixing partial logs into the analysis. After the batch, the script checks that the `_flows.csv` of the three protocols are identical at every point and seed. |
 
 ## Sanity checks (seed 1)
@@ -89,6 +92,54 @@ Observations:
   (~50 packets/s: HELLO + TC); AODV ~50-100 packets/s (HELLO every second from each node + RREQ).
 * With one seed, the AODV/OLSR difference in PDR (0.1 pp) is not significant.
 
+## Core matrix results (5 seeds, warm-up 20 s, mean +/- 95 % CI)
+
+Produced by `scripts/analyze_matrix.py results/matrix plots/matrix` (full table: `kpis_summary.csv`).
+
+| Point | Protocol | PDR % | PDR conn % | Delay mean ms | p95 ms | NRL | Hops |
+|-------|----------|------:|-----------:|--------------:|-------:|----:|-----:|
+| 25 n, 0 m/s | AODV | 36.0 +/- 28.6 | 100.0 | 1.15 | 1.52 | 8.92 | 2.67 |
+|             | OLSR | 36.0 +/- 28.6 | 100.0 | 1.04 | 1.52 | 3.35 | 2.67 |
+|             | DSDV | 35.1 +/- 27.4 | 98.3 | 16.02 | 1.68 | 2.65 | 2.78 |
+| 50 n, 0 m/s | AODV | 76.1 +/- 16.8 | 95.6 | 1.83 | 2.90 | 5.85 | 3.83 |
+|             | OLSR | 80.0 +/- 19.6 | 100.0 | 1.49 | 2.40 | 2.58 | 3.78 |
+|             | DSDV | 76.3 +/- 20.1 | 95.1 | 31.11 | 3.43 | 7.13 | 4.21 |
+| 100 n, 0 m/s | AODV | 94.7 +/- 5.4 | 94.7 | 3.28 | 4.36 | 15.13 | 3.87 |
+|             | OLSR | 100.0 +/- 0.0 | 100.0 | 1.96 | 3.71 | 4.38 | 3.68 |
+|             | DSDV | 99.4 +/- 0.3 | 99.4 | 12.05 | 9.41 | 30.25 | 4.27 |
+| 50 n, 1 m/s | AODV | 87.1 +/- 6.0 | 93.4 | 16.19 | 7.16 | 8.75 | 3.03 |
+|             | OLSR | 81.7 +/- 9.6 | 87.6 | 3.60 | 5.88 | 2.54 | 2.65 |
+|             | DSDV | 76.0 +/- 11.1 | 81.3 | 44.11 | 6.46 | 9.86 | 2.82 |
+| 50 n, 10 m/s | AODV | 59.3 +/- 5.4 | 61.5 | 80.94 | 218.90 | 26.32 | 3.08 |
+|             | OLSR | 22.7 +/- 5.7 | 24.0 | 12.72 | 18.23 | 9.97 | 1.88 |
+|             | DSDV | 21.8 +/- 5.8 | 23.1 | 15.73 | 22.39 | 34.72 | 1.72 |
+
+Observations (to be explained in the report):
+
+* **Static: the topology decides the PDR, not the protocol.** At 25 and 50 nodes the huge CIs come
+  from partitions (25 nodes: only 10-60 % of the flows have a path, depending on the seed). Over
+  connected packets, every protocol delivers 95-100 %. OLSR is the only one at 100 % at every
+  density.
+* **Density raises the control load.** NRL grows with n for all protocols; DSDV is the worst at
+  100 nodes (NRL 30, 314 kbit/s of control traffic = 15x the data), OLSR the best (4.4).
+* **Mobility separates the protocols.** At 10 m/s a path exists for ~95 % of the packets, but
+  OLSR and DSDV deliver only ~23 %, mostly over short routes (mean 1.7-1.9 hops vs 3.1 for AODV):
+  their tables are refreshed by periodic messages (ns-3.48 defaults: OLSR HELLO 2 s, TC 5 s,
+  neighbour hold 6 s; DSDV full update 15 s) and the next hop is often already out of range.
+  AODV reacts to link breaks: `aodv-routing-protocol.cc` connects to the Wi-Fi MAC `DroppedMpdu`
+  trace, so a failed unicast (retries exhausted) -> link break -> RERR -> new RREQ.
+  AODV delivers 59 %, at the price of NRL 26 and a p95 delay of 219 ms (packets buffered
+  during route discovery).
+* **DSDV mean delay >> p95** (50 nodes static: 31 ms vs 3.4 ms): a few packets wait in the DSDV
+  queue for a route for seconds; the mean is dominated by them, the p95 is not.
+* **DSDV takes longer routes** in static networks (max 10-13 hops vs 6-8): stale routes from
+  the periodic updates.
+* **AODV route outages in connected static networks (hypothesis, to verify).** 50 nodes seed 5:
+  flows 2 and 5 (both to node 10) lose every packet from 20 s to 105 s, then recover; no IP drop and
+  no TTL expiry in FlowMonitor, so it is not a routing loop. 100 nodes seed 5 has similar outages.
+  Hypothesis: lost HELLOs/RREPs in collisions break the route to node 10 and the repeated route
+  discoveries fail, so the packets expire in the AODV request queue. To check with `NS_LOG=AodvRoutingProtocol`.
+
 ## Measured run times (WSL2, ns-3.48 optimized)
 
 Single runs (nothing else running):
@@ -118,10 +169,9 @@ matrix: 73 MB. The wall time of every run is in `_summary.csv` (`wall_s`).
 
 | Issue | Owner | Target |
 |-------|-------|--------|
-| Decide warm-up (20 s vs 40 s) on 5 seeds | Ermilios | week 8-9 |
-| Partition classification (reachable vs partitioned flows) from `_pos.csv` | Ermilios | week 8-10 |
+| AODV outages in connected static networks: confirm the cause with AODV logging (50 nodes, seed 5) | Lupu, Ermilios | before final |
 | `analyze_midterm.py`: `dead_flows` assumes 10 flows; read the number from `_summary.csv` | Ermilios | week 8 |
-| Verify the source-drop hypothesis (OLSR 524, AODV/DSDV 0) per flow; add NRL in bytes to the analysis | Ermilios | week 8 |
+| Verify the source-drop hypothesis (OLSR 524, AODV/DSDV 0) per flow (NRL in bytes: done, `nrl_bytes`) | Ermilios | before final |
 | Explain the delay floor p50 = 1.92 ms (identical for all protocols) from 802.11g timing and hop count | all | before final |
 
 ## Progress log

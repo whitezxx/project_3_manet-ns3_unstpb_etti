@@ -15,3 +15,5 @@ __pycache__/
 *.out
 *.synctex.gz
 *.toc
+# log excerpts of the AODV/ARP diagnosis are evidence, not build output
+!diag/*.log

@@ -1,0 +1,64 @@
+# AODV, 50 nodes, static, seed 5 -- excerpts of the ns-3.48 debug-build logs
+# produced by diag/investigate_aodv_arp.sh; times are simulated seconds, second field = node id
+
+## 1. Node 9 (source of flow 2) has a route to 10.0.0.11 from 2.14 s and sends every packet
++1.877467588s 9 [node 9] Send new RREQ for outbound packet to 10.0.0.11
++2.117467588s 9 [node 9] Resend RREQ to 10.0.0.11 previous ttl 1
++2.135710624s 9 [node 9] Route destination 10.0.0.11 Route origin 10.0.0.10
++2.150940295s 9 [node 9] Route destination 10.0.0.11 Route origin 10.0.0.10
+
+## 2. The packets are forwarded 9 -> 16 -> 22 (and 23 -> 1 -> 22); node 22 forwards them toward node 10, nothing arrives
++20.135822829s 1 [node 1] 10.0.0.2 forwarding to 10.0.0.11 from 10.0.0.24 packet 3954
++20.136219098s 22 [node 22] 10.0.0.23 forwarding to 10.0.0.11 from 10.0.0.24 packet 3954
++20.377803897s 16 [node 16] 10.0.0.17 forwarding to 10.0.0.11 from 10.0.0.10 packet 3985
++20.378200106s 22 [node 22] 10.0.0.23 forwarding to 10.0.0.11 from 10.0.0.10 packet 3985
++20.635822829s 1 [node 1] 10.0.0.2 forwarding to 10.0.0.11 from 10.0.0.24 packet 4043
++20.636219098s 22 [node 22] 10.0.0.23 forwarding to 10.0.0.11 from 10.0.0.24 packet 4043
++20.877803897s 16 [node 16] 10.0.0.17 forwarding to 10.0.0.11 from 10.0.0.10 packet 4075
++20.878200106s 22 [node 22] 10.0.0.23 forwarding to 10.0.0.11 from 10.0.0.10 packet 4075
+
+## 3. Nodes 22 and 25 receive the same RREQ at the same instant (62 ns apart) and both look up ARP
++1.389379036s 25 [node 25] Broadcast local delivery to 10.0.0.26
++1.389379036s 25 [node 25] 10.0.0.26 receive RREQ with hop count 2 ID 2 to destination 10.0.0.11
++1.389379036s 25 [node 25] Send gratuitous RREP 130
++1.389379098s 22 [node 22] Broadcast local delivery to 10.0.0.23
++1.389379098s 22 [node 22] 10.0.0.23 receive RREQ with hop count 2 ID 2 to destination 10.0.0.11
++1.389379098s 22 [node 22] Send gratuitous RREP 132
++1.389379036s 25 node=25, no entry for 10.0.0.2 -- send arp request
++1.389379036s 25 node=25, no entry for 10.0.0.11 -- send arp request
++1.389379098s 22 node=22, no entry for 10.0.0.2 -- send arp request
++1.389379098s 22 node=22, no entry for 10.0.0.11 -- send arp request
+
+## 4. ARP of node 22 for 10.0.0.11: first request (jitter 5 ms) + 3 retries at exactly +1 s, the retries simultaneous with node 25's
++1.394379098s 22 ARP: sending request from node 22 || src: 03-06-00:00:00:00:00:17 / 10.0.0.23 || dst: 03-06-ff:ff:ff:ff:ff:ff / 10.0.0.11
++1.394379135s 8 ARP: sending request from node 8 || src: 03-06-00:00:00:00:00:09 / 10.0.0.9 || dst: 03-06-ff:ff:ff:ff:ff:ff / 10.0.0.2
++2.389379036s 25 ARP: sending request from node 25 || src: 03-06-00:00:00:00:00:1a / 10.0.0.26 || dst: 03-06-ff:ff:ff:ff:ff:ff / 10.0.0.21
++2.389379098s 22 ARP: sending request from node 22 || src: 03-06-00:00:00:00:00:17 / 10.0.0.23 || dst: 03-06-ff:ff:ff:ff:ff:ff / 10.0.0.11
++3.389379036s 25 ARP: sending request from node 25 || src: 03-06-00:00:00:00:00:1a / 10.0.0.26 || dst: 03-06-ff:ff:ff:ff:ff:ff / 10.0.0.21
++3.389379098s 22 ARP: sending request from node 22 || src: 03-06-00:00:00:00:00:17 / 10.0.0.23 || dst: 03-06-ff:ff:ff:ff:ff:ff / 10.0.0.11
++4.389379036s 25 ARP: sending request from node 25 || src: 03-06-00:00:00:00:00:1a / 10.0.0.26 || dst: 03-06-ff:ff:ff:ff:ff:ff / 10.0.0.21
++4.389379098s 22 ARP: sending request from node 22 || src: 03-06-00:00:00:00:00:17 / 10.0.0.23 || dst: 03-06-ff:ff:ff:ff:ff:ff / 10.0.0.11
+
+## 5. At node 10 the two broadcasts overlap with equal power: SNR 0 dB, both dropped (example 2.389 s)
++2.389429257s 10 Sync to signal (power=16.020600dBm)
++2.389429404s 10 Sync to signal (power=16.020600dBm)
++2.389433257s 10 SNR(dB)=-4.35635e-11 at end of preamble detection period
++2.389433257s 10 Drop packet because PHY preamble detection failed
++2.389433404s 10 SNR(dB)=-4.35635e-11 at end of preamble detection period
++2.389433404s 10 Drop packet because PHY preamble detection failed
+
+## 6. No reply -> entry marked dead; every packet to node 10 dropped by ARP for DeadTimeout = 100 s
++5.378200106s 22 node=22, wait reply for 10.0.0.11 valid -- drop previous
++5.636219098s 22 node=22, dead entry for 10.0.0.11 valid -- drop
++5.878200106s 22 node=22, dead entry for 10.0.0.11 valid -- drop
++105.378626106s 22 node=22, dead entry for 10.0.0.11 valid -- drop
++105.426161017s 22 node=22, dead entry for 10.0.0.11 expired -- send arp request
++105.435083629s 22 ARP: received reply node=22, got reply from 10.0.0.11 for address 10.0.0.23; we have addresses: 
++105.435083629s 22 node=22, got reply from 10.0.0.11 for waiting entry -- flush
++105.435083629s 22 node=22, alive entry for 10.0.0.11 valid -- send
+  ... 402 dead-entry drops at node 22 between 5.6 s and 105.4 s
+
+## 7. After 100 s a new request is answered at once and the flows recover
++105.434161017s 22 ARP: sending request from node 22 || src: 03-06-00:00:00:00:00:17 / 10.0.0.23 || dst: 03-06-ff:ff:ff:ff:ff:ff / 10.0.0.11
++105.434915323s 10 ARP: sending reply from node 10|| src: 03-06-00:00:00:00:00:0b / 10.0.0.11 || dst: 03-06-00:00:00:00:00:17 / 10.0.0.23
++105.435083629s 22 ARP: received reply node=22, got reply from 10.0.0.11 for address 10.0.0.23; we have addresses: 

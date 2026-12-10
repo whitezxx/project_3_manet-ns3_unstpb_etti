@@ -135,11 +135,68 @@ Observations (to be explained in the report):
   queue for a route for seconds; the mean is dominated by them, the p95 is not.
 * **DSDV takes longer routes** in static networks (max 10-13 hops vs 6-8): stale routes from
   the periodic updates.
-* **AODV route outages in connected static networks (hypothesis, to verify).** 50 nodes seed 5:
-  flows 2 and 5 (both to node 10) lose every packet from 20 s to 105 s, then recover; no IP drop and
-  no TTL expiry in FlowMonitor, so it is not a routing loop. 100 nodes seed 5 has similar outages.
-  Hypothesis: lost HELLOs/RREPs in collisions break the route to node 10 and the repeated route
-  discoveries fail, so the packets expire in the AODV request queue. To check with `NS_LOG=AodvRoutingProtocol`.
+* **AODV outages in connected static networks: ARP dead entries (confirmed, see below).** 50 nodes
+  seed 5: flows 2 and 5 (both to node 10) deliver nothing until 105.6 s; the AODV routes are valid
+  the whole time. Cause: ARP, not AODV -- section "AODV outage: diagnosis".
+
+## AODV outage: diagnosis (2026-12-10, Lupu and Ermilios)
+
+Reproduce: `diag/investigate_aodv_arp.sh`; log excerpts: `diag/aodv_n50_s0_r5_evidence.log`.
+
+**Method.** Logging is compiled out of the optimized ns-3 build, so a separate debug tree was built
+(`git worktree` of ns-3.48 in `~/project_dc/ns-3-debug`, only the needed modules, 187 s). The
+debug binary reproduces the core-matrix run bit by bit (`cmp` of `_tx/_rx/_ctrl/_hops`). The run
+was repeated with `NS_LOG` for AODV (30 MB), ARP and the Wi-Fi PHY.
+
+**Findings (50 nodes, static, seed 5).**
+
+1. AODV works: node 9 (flow 2) has a route to 10.0.0.11 from 2.14 s; the packets are forwarded
+   9 -> 16 -> 22 and 23 -> 1 -> 22 (flow 5), and node 22 has a valid route to node 10 (its
+   neighbour at 91.7 m, refreshed by node 10's HELLOs every second). No RERR is ever sent.
+2. At 1.389379 s one RREQ for node 10 reaches nodes 22 and 25 at the same instant (62 ns apart,
+   both neighbours of node 10, 44.9 m from each other). Both answer with a gratuitous RREP and
+   both need ARP at that same instant (node 22 for 10.0.0.11, node 25 for 10.0.0.21).
+3. The first ARP request of node 22 is lost in the burst of ARP/RREP traffic of that moment. The
+   ARP retries are **not jittered**: one wait-reply timer per ARP cache fires exactly 1 s after the
+   first lookup (`ArpCache::HandleWaitReplyTimeout`, `WaitReplyTimeout` = 1 s), so the retries of
+   nodes 22 and 25 start at x.389379098 and x.389379036 s, 62 ns apart, at 2.39, 3.39 and 4.39 s.
+   The medium is idle, so both transmit at once (DCF: no back-off after an idle DIFS) and node 10
+   receives two signals of equal power 147 ns apart (= 62 ns + (91.7 - 66.2) m / c): SNR 0 dB,
+   both dropped ("PHY preamble detection failed"). Broadcast frames are neither acknowledged nor
+   retransmitted by the MAC.
+4. After `MaxRetries` = 3 the entry is marked **dead** at 5.39 s, and ARP silently drops every
+   packet to 10.0.0.11 for `DeadTimeout` = **100 s** (402 drops at node 22). At 105.43 s the entry
+   expires, a new request is answered in 1 ms and both flows recover (first packet 105.64 s).
+5. Nobody notices: the drop happens in ARP, before the MAC, so AODV gets no `DroppedMpdu` and sends
+   no RERR; node 10's HELLOs are broadcasts (no ARP) and keep node 22's route alive; FlowMonitor
+   only watches IPv4 drops, hence "no drop, no TTL expiry".
+6. Side finding: the first ARP request is jittered by `MilliSeconds(UniformRandomVariable[0, 10])`;
+   `MilliSeconds` takes an integer, so the jitter has only 10 values (0-9 ms, measured on 93
+   requests) and two nodes triggered by the same broadcast pick the same value with p = 1/10.
+
+**Causal test.** Same run, optimized build, `--ns3::ArpCache::DeadTimeout=1s` (no RNG involved):
+PDR after warm-up 90.45 % -> 100.00 %, flows 2 and 5 deliver from 20.1 s.
+
+**Whole matrix with DeadTimeout = 1 s** (diagnostic batch `results/diag_arp_dt1`, 75 runs, 123 s;
+`scripts/compare_arp_diag.py`; **not** used for the results, which keep the ns-3 defaults):
+
+| Point | PDR conn % AODV default -> 1 s | OLSR | DSDV |
+|-------|-------------------------------:|-----:|-----:|
+| 25 n, 0 m/s  | 99.99 -> 99.99 | 100.00 -> 100.00 | 98.34 -> 98.34 |
+| 50 n, 0 m/s  | 95.55 -> **99.80** | 100.00 -> 100.00 | 95.10 -> 95.10 |
+| 100 n, 0 m/s | 94.68 -> **99.39** | 99.98 -> 99.98 | 99.42 -> 99.42 |
+| 50 n, 1 m/s  | 93.41 -> 97.01 | 87.60 -> 87.77 | 81.28 -> 80.49 |
+| 50 n, 10 m/s | 61.52 -> 65.41 | 24.03 -> 25.15 | 23.05 -> 23.78 |
+
+* Practically all of AODV's loss over connected packets in static networks is this ARP effect;
+  OLSR and DSDV are not affected when static (DSDV's static losses are its slow convergence).
+* AODV is exposed because its RREQ flood makes several neighbours of the destination answer at the
+  same instant, which synchronises their ARP lookups; OLSR and DSDV do not create such bursts.
+* Under mobility ARP accounts for 3.6-3.9 pp of AODV's loss; the protocol ranking at 10 m/s is
+  unchanged (AODV 65 % vs 23-25 %).
+* Interpretation for the report: this is an interaction of the ns-3 ARP model (fixed retry timer,
+  integer jitter, 100 s dead timeout) with AODV's synchronised replies, not a property of the AODV
+  algorithm. With a short dead timeout the same collisions cost about 1 s instead of 100 s.
 
 ## Closed questions (2026-12-10, Ermilios)
 
@@ -262,7 +319,6 @@ matrix: 73 MB. The wall time of every run is in `_summary.csv` (`wall_s`).
 
 | Issue | Owner | Target |
 |-------|-------|--------|
-| AODV outages in connected static networks: confirm the cause with AODV logging (50 nodes, seed 5) | Lupu, Ermilios | before final |
 | `analyze_midterm.py`: `dead_flows` assumes 10 flows; read the number from `_summary.csv` | Ermilios | week 8 |
 
 ## Progress log

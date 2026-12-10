@@ -1,0 +1,80 @@
+% Final report -- Data Communications 2026-2027, Project 3 (MANET routing in ns-3)
+% Build: latexmk -pdf main.tex   (or pdflatex main.tex twice)
+% Figures and tables are copied from plots/ by report/update_figures.sh -- never edited by hand.
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+
+\captionsetup{font=small,labelfont=bf}
+\setlist{itemsep=1pt,topsep=3pt}
+\setlength{\parskip}{3pt}
+\graphicspath{{figures/}}
+\lstset{basicstyle=\ttfamily\scriptsize,breaklines=true,frame=single,columns=fullflexible,
+        keywordstyle=\bfseries,language=C++}
+
+% ---------------------------------------------------------------- cover data (edit here)
+\newcommand{\groupnumber}{\textcolor{red}{[group number]}}
+\newcommand{\submissiondate}{\textcolor{red}{[submission date]}}
+\newcommand{\repourl}{https://github.com/whitezxx/project_3_manet-ns3_unstpb_etti}
+
+\newcommand{\pmci}{\,$\pm$\,}
+
+\begin{document}
+
+% ---------------------------------------------------------------- 1. cover page
+\begin{titlepage}
+\centering
+\vspace*{1.5cm}
+{\large Data Communications 2026--2027 \par}
+{\large Group project -- Final report \par}
+\vspace{2cm}
+{\LARGE\bfseries Project 3 -- MANET routing in ns-3:\\[4pt] AODV vs OLSR vs DSDV under density and mobility \par}
+\vspace{0.6cm}
+{\large Variant: ns-3.48 (default variant), IEEE 802.11g ad hoc, IPv4\\
+with Extensions B (energy) and C (bursty traffic) \par}
+\vspace{2.5cm}
+{\large Group \groupnumber \par}
+\vspace{0.8cm}
+{\Large Lupu Gabriel-Irinel\\[3pt] Filimon Alexandra-Elena\\[3pt] Ermilios Ilias-Alexandros \par}
+\vfill
+{\large Submission date: \submissiondate \par}
+\vspace{0.4cm}
+{\large Repository: \url{\repourl} \par}
+\vspace{1cm}
+\end{titlepage}
+
+% ---------------------------------------------------------------- 2. abstract
+\begin{abstract}
+\input{sections/00_abstract}
+\end{abstract}
+
+\input{sections/03_introduction}
+\input{sections/04_background}
+\input{sections/05_design}
+\input{sections/06_methodology}
+\input{sections/07_results}
+\input{sections/08_conclusions}
+\input{sections/09_contributions}
+
+\input{sections/10_references}
+
+\appendix
+\input{sections/11_appendix}
+
+\end{document}

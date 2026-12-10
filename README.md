@@ -289,5 +289,3 @@ seeds (t = 2.776). Percentiles are per-run values averaged over the seeds.
 * **All** -- report, slides, roadmap, decision log in `NOTES.md`.
 
 The commit history (`git log`) and the decision log in `NOTES.md` document who did what.
-
-**Use of AI assistants:** declared in the report (Section "Individual contributions").

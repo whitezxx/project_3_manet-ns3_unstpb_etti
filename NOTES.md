@@ -28,6 +28,7 @@ regenerated with the scripts.
 | 2026-11-06 | all                       | Hop count from IP TTL at reception (planned) instead of FlowMonitor `avgHops` | FlowMonitor ignores the warm-up and `timesForwarded` also counts forwards of packets that were lost later. |
 | 2026-12-10 | Lupu Gabriel-Irinel       | Hop count implemented: `Ipv4L3Protocol/LocalDeliver` trace on every node, data ports only, `hops = DefaultTtl + 1 - TTL` (DefaultTtl = 64, read from the attribute) -> `_hops.csv` (flow, seq, t_tx, t_rx, ttl, hops) | Every forwarder decrements the TTL by one, so the TTL at the destination gives the path length of each delivered packet. `t_tx` comes from `SeqTsSizeHeader`, so the same warm-up filter as for `_rx.csv` applies. |
 | 2026-12-10 | Lupu Gabriel-Irinel       | Position log `_pos.csv` (t, node, x, y): once at t = 0 for static runs, every 1 s (`--posInterval`) for mobile runs | Needed to classify flows as reachable or partitioned (BFS on the 100 m unit-disk graph), so that partitioned seeds are reported and not discarded. |
+| 2026-12-10 | Filimon Alexandra-Elena   | `run_matrix.sh`: builds once, then calls the binary directly with `xargs -P` (default: cores - 2 = 22 parallel runs); a run counts as finished only when `<tag>.done` exists (written after exit code 0), unfinished runs are deleted and repeated; slowest points first | `./ns3 run` in parallel would re-check the build on every call. The `.done` marker makes the batch resumable after a crash or a closed WSL session without mixing partial logs into the analysis. After the batch, the script checks that the `_flows.csv` of the three protocols are identical at every point and seed. |
 
 ## Sanity checks (seed 1)
 
@@ -88,18 +89,30 @@ Observations:
   (~50 packets/s: HELLO + TC); AODV ~50-100 packets/s (HELLO every second from each node + RREQ).
 * With one seed, the AODV/OLSR difference in PDR (0.1 pp) is not significant.
 
-## Measured run times (WSL2, ns-3.48 optimized, one run each)
+## Measured run times (WSL2, ns-3.48 optimized)
+
+Single runs (nothing else running):
 
 | Run | Wall time | RAM |
 |-----|-----------|-----|
 | 50 nodes static | 5-6 s (`./ns3 run`); 3.7-4.3 s simulation only (`wall_s`) | ~43 MB |
-| 50 nodes, 10 m/s | ~20 s | |
+| 50 nodes, 10 m/s (AODV) | ~18-20 s | |
 | 100 nodes static (OLSR) | ~33 s | |
-| 25 nodes static | `<to measure>` | |
-| 50 nodes, 1 m/s | `<to measure>` | |
-| 100 nodes static (AODV, DSDV) | `<to measure>` | |
 
-The wall time of every run is also written to `_summary.csv` (`wall_s`).
+Core matrix (`run_matrix.sh`, 75 runs, 22 in parallel on 12 cores / 24 threads): **154 s for the
+whole batch**. Mean `wall_s` per run during the batch (inflated by the parallel load, so these are
+upper bounds for a single run):
+
+| Point | AODV | OLSR | DSDV |
+|-------|-----:|-----:|-----:|
+| 25 nodes, 0 m/s | 4 s | 3 s | 3 s |
+| 50 nodes, 0 m/s | 16 s | 15 s | 19 s |
+| 50 nodes, 1 m/s | 39 s | 26 s | 34 s |
+| 50 nodes, 10 m/s | 69 s | 25 s | 31 s |
+| 100 nodes, 0 m/s | 86 s | 93 s | 152 s |
+
+The initial roadmap estimated 375 min serial; the matrix fits in under 3 minutes. Raw logs of the
+matrix: 73 MB. The wall time of every run is in `_summary.csv` (`wall_s`).
 
 ## Open issues
 
@@ -107,8 +120,6 @@ The wall time of every run is also written to `_summary.csv` (`wall_s`).
 |-------|-------|--------|
 | Decide warm-up (20 s vs 40 s) on 5 seeds | Ermilios | week 8-9 |
 | Partition classification (reachable vs partitioned flows) from `_pos.csv` | Ermilios | week 8-10 |
-| Parallel resumable batch script for the 75-run matrix; flow-table check for every run | Filimon | week 8 |
-| Time AODV/DSDV at 100 nodes, 25 nodes, 50 nodes at 1 m/s | Filimon | week 8 |
 | `analyze_midterm.py`: `dead_flows` assumes 10 flows; read the number from `_summary.csv` | Ermilios | week 8 |
 | Verify the source-drop hypothesis (OLSR 524, AODV/DSDV 0) per flow; add NRL in bytes to the analysis | Ermilios | week 8 |
 | Explain the delay floor p50 = 1.92 ms (identical for all protocols) from 802.11g timing and hop count | all | before final |

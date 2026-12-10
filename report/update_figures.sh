@@ -6,7 +6,7 @@ R="$(cd "$(dirname "$0")" && pwd)"
 P="$R/../plots"
 mkdir -p "$R/figures" "$R/tables"
 cp "$P"/matrix/table_density.tex "$P"/matrix/table_speed.tex "$P"/energy/table_energy.tex \
-   "$P"/burst/table_burst.tex "$R/tables/"
+   "$P"/burst/table_burst.tex "$P"/diag/arp_diag.tex "$R/tables/"
 for f in matrix/fig_topology matrix/fig_pdr matrix/fig_pdr_conn matrix/fig_delay_p95 \
          matrix/fig_delay_mean matrix/fig_jitter matrix/fig_nrl matrix/fig_nrl_bytes \
          matrix/fig_ctrl_kbps matrix/fig_ctrl_time matrix/fig_pdr_time_n50_s0 \

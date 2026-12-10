@@ -45,18 +45,33 @@ Within this ceiling, OLSR is the only protocol at 100\,\% at every density. DSDV
 of the connected packets at 25--50 nodes: it converges slowly, one hop per periodic update
 (Fig.~\ref{fig:pdrtime}): in the 50-node network it reaches its final PDR only after about 80 s,
 while OLSR does so after 20 s. AODV loses 4.4\,\% and 5.3\,\% at 50 and 100 nodes, concentrated in a few
-long outages: in 50-node seed 5 the two flows to node 10 deliver nothing from 20 s to 105 s and
-then recover, although the network is static and connected. FlowMonitor reports neither IP drops
-nor TTL expiries for them, so it is not a routing loop; our hypothesis is that HELLO or RREP
-messages lost in collisions break the route and the repeated discoveries fail, so the buffered
-packets expire. We did not confirm it with AODV logging (Section~\ref{sec:concl}).
+long outages: in 50-node seed 5 the two flows to node 10 deliver nothing until 105.6 s, although
+the network is static and connected and FlowMonitor reports neither IP drops nor TTL expiries.
+
+\paragraph{Diagnosis of the AODV outages: ARP, not AODV.} Logging is compiled out of the optimized
+ns-3 build, so we built a separate debug tree; it reproduces the run bit by bit. The AODV log shows
+valid routes the whole time (9\(\to\)16\(\to\)22\(\to\)10 and 23\(\to\)1\(\to\)22\(\to\)10, no
+RERR): the packets die at node 22, in ARP. At 1.389 s one RREQ for node 10 reaches nodes 22 and 25,
+both neighbours of node 10, within 62 ns; both send a gratuitous RREP and both start an ARP
+resolution at that instant. The ns-3 ARP retries are not jittered (one wait-reply timer per cache,
+exactly 1 s), so at 2.39, 3.39 and 4.39 s the broadcast requests of nodes 22 and 25 start 62 ns
+apart on an idle channel and reach node 10 with equal power 147 ns apart (SNR 0 dB, both dropped by
+the PHY); broadcasts are not retransmitted. After three retries the ARP entry is marked dead and ARP
+silently drops every packet to node 10 for the default \texttt{DeadTimeout} of 100 s (402 drops),
+which is exactly the outage. AODV never learns about it: the drop happens before the MAC, and node
+10's HELLOs (broadcast, no ARP) keep the route alive. Setting \texttt{DeadTimeout} to 1 s restores
+this run to 100\,\%, and over the whole matrix (Table~\ref{tab:arp}) it raises AODV's static
+PDR\(_\text{conn}\) to 99.8\,\% and 99.4\,\% while leaving OLSR and DSDV unchanged. AODV is
+exposed because its RREQ floods synchronise the replies, and hence the ARP lookups, of several
+neighbours of the destination. The results keep the ns-3 defaults for every protocol; this is a
+finding about the simulated stack, not about the AODV algorithm.
 
 \begin{figure}[H]
 \centering
 \includegraphics[width=0.62\textwidth]{fig_pdr_time_n50_s0.pdf}
 \caption{PDR per 10 s bin of send time, 50 static nodes, mean over 5 seeds (ceiling 80\,\% from
 partitions). OLSR converges within the warm-up, DSDV only after \(\approx\)80 s; AODV's step at
-100--120 s is the end of the outage described in the text.}
+100--120 s is the end of the ARP outage explained in the text.}
 \label{fig:pdrtime}
 \end{figure}
 

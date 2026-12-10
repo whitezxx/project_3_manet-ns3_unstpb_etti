@@ -11,7 +11,8 @@ mobility, protocol selection, the constant-load sender that replaces the ns-3 on
 application, fixed RNG streams, command-line parameters), hop count from the TTL,
 position log, bursty traffic generator (Ext.\ C), energy accounting (Ext.\ B) including the
 diagnosis of the memory growth of the ns-3 radio energy model and the validated replacement
-(\texttt{--energy=phy}). \emph{Experiments:} sanity and regression tests, energy validation runs.
+(\texttt{--energy=phy}), debug build and log analysis that traced the AODV outages to ARP.
+\emph{Experiments:} sanity and regression tests, energy validation runs.
 \emph{Report:} Sections~\ref{sec:intro}, \ref{sec:background} and \ref{sec:design}.
 
 \paragraph{Filimon Alexandra-Elena -- instrumentation and batch.}\mbox{}\\
@@ -25,9 +26,16 @@ Appendices.
 \emph{Implementation:} \texttt{analyze\_midterm.py}, \texttt{analyze\_matrix.py} (warm-up
 filtering, KPIs, BFS connectivity and PDR\(_\text{conn}\), 95\,\% CIs, warm-up sensitivity,
 figures, LaTeX tables), \texttt{analyze\_energy.py}, \texttt{analyze\_burst.py},
-\texttt{plot\_topology.py}. \emph{Analysis:} warm-up decision, explanation of the delay floor,
+\texttt{plot\_topology.py}, \texttt{compare\_arp\_diag.py}. \emph{Analysis:} warm-up decision, explanation of the delay floor,
 of the source drops and of the results. \emph{Report:} Sections~\ref{sec:results}
 and~\ref{sec:concl}, abstract, final editing.
 
 \paragraph{All members.} Roadmaps, midterm and final slides, the decision log, the review of
 the whole report.
+
+\paragraph{Use of AI assistants.} As allowed by the project rules, we used an AI assistant
+(Claude, Anthropic, through the Chatbox client) to draft parts of the code (the extension options,
+the batch and analysis scripts), to cross-check results against the ns-3 sources and to draft
+parts of this report. Every line was reviewed by the member who owns it, every number in the
+report is produced by our scripts from the logs, and every member can explain the code and the
+results.

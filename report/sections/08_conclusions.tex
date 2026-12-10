@@ -12,7 +12,9 @@ figure and table either from scratch (\(\approx\)8 min) or from the versioned ra
 \begin{enumerate}
   \item In static networks with a 100 m range the topology decides the PDR: only 36\,\% (25 nodes)
         and 80\,\% (50 nodes) of the packets have a path. Over the packets that have one, all
-        protocols deliver 94.7--100\,\%, OLSR 100\,\% at every density.
+        protocols deliver 94.7--100\,\%, OLSR 100\,\% at every density. AODV's static losses are
+        ARP entries declared dead for 100 s after synchronised ARP collisions (diagnosed with
+        debug logs; 99.4--99.8\,\% with a 1 s dead timeout).
   \item Mobility separates the protocols. At 10 m/s, with a path for 95\,\% of the packets, AODV
         delivers \(59.3 \pm 5.4\)\,\%, OLSR \(22.7 \pm 5.7\)\,\% and DSDV \(21.8 \pm 5.8\)\,\%, because
         only AODV learns about broken links from the MAC.
@@ -40,14 +42,15 @@ figure and table either from scratch (\(\approx\)8 min) or from the versioned ra
         the PDR\(_\text{conn}\) metric is the robust comparison there.
   \item \emph{Connectivity snapshots} for mobile runs are taken every second, so the connected
         share is an approximation at 10 m/s.
-  \item \emph{Unexplained behaviour.} The AODV outages in connected static networks and the
-        DSDV delay at the start of each burst are documented with hypotheses but not confirmed.
+  \item \emph{Stack defaults.} All results keep the ns-3 defaults, including the ARP dead timeout
+        of 100 s that causes AODV's static losses; the 1 s variant is reported as a diagnosis only.
+        The DSDV delay at the start of each burst is documented but not explained.
   \item \emph{Energy model.} Only the radio is modelled, with the default currents of the
         ns-3 model and no power saving; absolute joules are therefore indicative.
 \end{itemize}
 
-\paragraph{Realistic improvements.} (1) Confirm the cause of the AODV outages with the ns-3 log
-component of the AODV model on 50-node seed 5. (2) Add a sensitivity study of OLSR's
+\paragraph{Realistic improvements.} (1) Report the matrix also with a realistic ARP dead timeout
+(or static ARP entries), which removes a simulator artefact from the AODV results. (2) Add a sensitivity study of OLSR's
 HELLO/TC intervals and of AODV's active-route timeout at 10 m/s and with bursty traffic. (3)
 Repeat the matrix with a log-distance propagation model calibrated to 100 m. (4) Increase the
 number of seeds at 25 and 50 nodes, which costs only seconds per run. (5) Extension A (blackhole

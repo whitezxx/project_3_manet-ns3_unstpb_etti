@@ -1,0 +1,112 @@
+% Section 5 -- System design and implementation (Lupu, Filimon)
+\section{System design and implementation}
+\label{sec:design}
+
+Figure~\ref{fig:arch} shows the tool chain; every white box was written by the team, the grey
+box is the ns-3.48 library (the analysis also uses pandas, numpy and matplotlib). Figure~\ref{fig:topology} shows the
+simulated network for the three static densities of one seed.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw,rounded corners=2pt,align=center,font=\footnotesize,minimum height=10mm,
+              text width=5.0cm,inner sep=3pt,fill=white},
+  ext/.style={box,fill=gray!15},
+  arr/.style={-{Stealth[length=2mm]},thick},
+  lab/.style={font=\scriptsize,align=center,fill=white,inner sep=1pt}]
+  % left column: inputs and control
+  \node[ext] (ns3) {\textbf{ns-3.48 library}\\ \texttt{aodv olsr dsdv wifi mobility}\\
+        \texttt{internet flow-monitor}};
+  \node[box,below=1.1cm of ns3] (batch) {\textbf{run\_matrix.sh}\\ 75 runs, 22 in parallel,
+        resumable, flow-table check};
+  \node[box,below=1.1cm of batch] (repro) {\textbf{reproduce\_all.sh}\\ 3 batches + all analyses,
+        one command};
+  % right column: data path
+  \node[box,right=2.2cm of ns3] (prog) {\textbf{manet-compare.cc}\\ scenario, CBR/burst sender,
+        fixed RNG streams, traces};
+  \node[box,below=1.1cm of prog] (logs) {\textbf{per-run CSV logs}\\
+        \texttt{\_tx \_rx \_ctrl \_hops \_pos}\\ \texttt{\_flows \_energy \_summary}};
+  \node[box,below=1.1cm of logs] (ana) {\textbf{analyze\_*.py}\\ warm-up, KPIs, BFS connectivity,
+        95\,\% CI};
+  \node[box,below=1.1cm of ana] (out) {\textbf{figures, CSV and LaTeX tables}\\ report and slides};
+  \draw[arr] (ns3) -- node[lab,above]{linked in \texttt{scratch/}} (prog);
+  \draw[arr] (batch.east) -- node[lab,above,pos=0.45]{protocol, \(n\), \(v\), seed} (prog.south west);
+  \draw[arr] (prog) -- node[lab,right]{simulated time} (logs);
+  \draw[arr] (logs) -- (ana);
+  \draw[arr] (ana) -- (out);
+  \draw[arr] (repro.east) -- (ana.west);
+  \draw[arr] (repro.north) -- (batch.south);
+\end{tikzpicture}
+\caption{Architecture and data flow. Grey: ns-3 library; white: our code. Every number in this
+report is computed by a script from the per-run CSV logs.}
+\label{fig:arch}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig_topology.pdf}
+\caption{Network topology of seed 1 at the three static densities (positions from
+\texttt{\_pos.csv}, flows from \texttt{\_flows.csv}). Grey lines: links (distance \(\le\) 100 m);
+colours: connected components; red arrows: source\(\to\)sink pairs with a path; dashed purple:
+partitioned pairs. At 25 nodes only one of the ten flows has a path.}
+\label{fig:topology}
+\end{figure}
+
+\subsection{Scenario program (\texttt{ns3/manet-compare.cc})}
+\begin{itemize}
+  \item \textbf{Nodes and radio.} \(n\) nodes placed uniformly at random in \(500 \times 500\) m
+        (random rectangle position allocator); YANS channel with
+        \texttt{RangePropagationLossModel} (\texttt{MaxRange} = 100 m), so two nodes are neighbours
+        if and only if they are at most 100 m apart and connectivity can be checked from the
+        positions alone; IEEE 802.11g, \texttt{AdhocWifiMac},
+        \texttt{ConstantRateWifiManager} at \texttt{ErpOfdmRate6Mbps} for data and control frames.
+  \item \textbf{Mobility.} Static (\texttt{ConstantPositionMobilityModel}) or
+        \texttt{RandomWaypointMobilityModel} with a constant speed \(v\) and a 2 s pause.
+  \item \textbf{Routing.} \texttt{AodvHelper}, \texttt{OlsrHelper} or \texttt{DsdvHelper} with
+        the ns-3 default parameters, selected by \texttt{--protocol}; IPv4 addresses in
+        10.0.0.0/16.
+  \item \textbf{Traffic.} Ten UDP flows between random source/sink pairs. A custom sender
+        (\texttt{CbrSend}) writes a \texttt{SeqTsSizeHeader} (sequence number and send time) into
+        every 128 B packet and sends exactly 2 packets/s whatever the routing state; a packet the
+        socket refuses (no route) is counted as lost at the source. We replaced the standard
+        \texttt{OnOffApplication} after the first tests because it stops generating packets while
+        no route exists: with it, OLSR was offered 3431 packets against 3954 for AODV and DSDV.
+        \texttt{--traffic=burst} sends 30 packets at 10 Hz every 30 s instead (Extension C).
+  \item \textbf{Fairness.} Every random variable uses a fixed RNG stream (Wi-Fi 100000,
+        positions 200000, mobility 300000, flow pairs 400000, start times 400001), so at equal
+        \texttt{--run} the three protocols see the same positions, movements and flows. The
+        options for the extensions draw no random numbers, so they do not shift the streams.
+\end{itemize}
+
+\subsection{Instrumentation}
+All logs use ns-3 simulated time. Data packets are logged at the source (\texttt{\_tx.csv}) and
+at the sink (\texttt{\_rx.csv}, with the delay computed from the send time carried in the packet).
+Routing control packets are counted at the IPv4 \texttt{Tx} trace of every node by UDP
+destination port (AODV 654, OLSR 698, DSDV 269), which includes forwarded transmissions -- the real
+load on the channel -- and works the same way for the three protocols. The hop count of every
+delivered packet is \(64 + 1 - \text{TTL}\) at the \texttt{Ipv4L3Protocol/LocalDeliver} trace of
+the sink (each forwarder decrements the TTL by one); we do not use FlowMonitor's \texttt{avgHops},
+which ignores the warm-up and also counts forwards of packets that are lost later. Node positions
+are logged at \(t = 0\) (static) or every second (mobile). FlowMonitor's XML output is kept as a
+cross-check.
+
+\subsection{Energy accounting (Extension B)}
+The first energy batch with the ns-3 \texttt{WifiRadioEnergyModel} exhausted the 15 GB of the WSL
+virtual machine. The cause is in the model: at every PHY state change it cancels and re-schedules
+an event at the predicted battery-depletion time, and cancelled ns-3 events stay in the scheduler
+until their time, which a 200 s run never reaches (50 nodes, 60 s: 190 MB instead of 56 MB).
+Our option \texttt{--energy=phy} computes the same quantity,
+\(E_i = V \sum_{s} I_s\, t_{i,s}\), from the \texttt{WifiPhyStateHelper} \texttt{State} trace with the
+model's default currents. On six validation runs (three protocols, 0 and 10 m/s) it gives
+per-node energies identical to the ns-3 model in all logged digits, with constant memory
+(64 MB for 100 nodes). \texttt{--energy=model} remains available for validation.
+
+\subsection{Batch and analysis}
+\texttt{run\_matrix.sh} builds the program once and runs the simulation binary directly with
+\texttt{xargs -P} (22 parallel runs on 12 cores / 24 threads), slowest points first. A run counts
+as finished only when a \texttt{.done} marker is written after a zero exit code; an interrupted
+batch is resumed by running the same command, and partial logs never reach the analysis. After
+each batch the script checks that the flow tables of the three protocols are identical at every
+point and seed. \texttt{reproduce\_all.sh} runs the three batches (225 simulations) and all
+analysis scripts; the raw logs (201 MB) are versioned as \texttt{xz} archives (22 MB), and
+\texttt{FROM\_LOGS=1} recomputes every result from them in about 20 s.

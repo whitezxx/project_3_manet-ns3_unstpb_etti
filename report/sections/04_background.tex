@@ -1,0 +1,54 @@
+% Section 4 -- Technical background (Lupu)
+\section{Technical background}
+\label{sec:background}
+
+\paragraph{AODV} (Ad hoc On-Demand Distance Vector, RFC~3561~\cite{rfc3561}) is reactive. When a
+source has a packet for a destination without a valid route, it buffers the packet and floods a
+route request (RREQ); the destination, or a node with a fresh enough route, answers with a unicast
+route reply (RREP) along the reverse path. Destination sequence numbers prevent loops. A route
+that is not used expires after \texttt{ActiveRouteTimeout} (3 s in ns-3). Link breaks are detected
+by periodic HELLO messages (1 s) and, in ns-3, also by the Wi-Fi MAC: the protocol is connected to
+the \texttt{DroppedMpdu} trace, so a unicast frame that exhausts its retransmissions immediately
+triggers a route error (RERR) and a new discovery. AODV sends almost nothing when there is no
+traffic, but every new or broken route costs a network-wide flood and a discovery delay.
+
+\paragraph{OLSR} (Optimized Link State Routing, RFC~3626~\cite{rfc3626}) is proactive. Every node
+sends HELLO messages (every 2 s) to learn its one- and two-hop neighbours and selects a subset of
+neighbours, the multipoint relays (MPRs), that cover all its two-hop neighbours. Only MPRs
+retransmit topology-control (TC) messages (every 5 s), which reduces the flooding cost of the link
+state. Each node computes shortest paths over the topology it has learned, so a route exists
+before the first packet; a neighbour is kept for 6 s after its last HELLO. OLSR has no link-layer
+feedback in ns-3: a broken link stays in the tables until its hold time expires.
+
+\paragraph{DSDV} (Destination-Sequenced Distance Vector~\cite{dsdv}) is a proactive Bellman--Ford
+protocol: every node periodically broadcasts its full routing table (every 15 s in ns-3) and sends
+triggered incremental updates when a route changes. Sequence numbers issued by the destinations
+avoid the count-to-infinity problem. Updates propagate one hop per advertisement, so convergence
+after a change takes several update periods; ns-3 buffers packets for destinations without a route
+for up to 30 s.
+
+\paragraph{Channel model and delay floor.} All three protocols run over IEEE 802.11g
+ERP-OFDM~\cite{ieee80211} at a fixed 6 Mbps (BPSK, rate 1/2, 24 data bits per 4~\textmu s OFDM
+symbol) with DCF channel access. One of our data frames is 192 B (128 B payload + 8 UDP + 20 IP +
+8 LLC/SNAP + 24 MAC + 4 FCS), i.e.\ \(\lceil (16 + 1536 + 6)/24 \rceil = 65\) symbols = 260~\textmu s,
+plus 20~\textmu s preamble and SIGNAL and 6~\textmu s signal extension: 286~\textmu s. On an idle
+channel the first hop also waits DIFS = SIFS + 2 slots = 10 + 2\(\cdot\)20 = 50~\textmu s, and every
+further hop adds SIFS + ACK (50~\textmu s) + DIFS + frame:
+\begin{equation}
+  d_{\min}(h) = 336~\mu\text{s} + (h-1)\cdot 396~\mu\text{s}.
+  \label{eq:floor}
+\end{equation}
+Every delay above this floor is queueing, back-off, retransmission or waiting for a route.
+
+\paragraph{Density and mobility.} With \(n\) nodes uniformly placed in an area \(A\) and range \(r\),
+a node has on average \(k = n \pi r^2 / A\) neighbours: 3.1, 6.3 and 12.6 for 25, 50 and 100 nodes in
+\(500 \times 500\) m with \(r = 100\) m. With so few neighbours a random network is often
+partitioned, which our connectivity check quantifies in Section~\ref{sec:results}. In the RandomWaypoint model~\cite{camp} each node moves in a straight
+line to a random destination at a fixed speed and pauses (here 2 s); with a constant speed it does
+not suffer from the speed-decay problem of random speeds~\cite{yoon}.
+
+\paragraph{ns-3.} ns-3~\cite{ns3} is a discrete-event simulator: every timestamp is simulated
+time, so the delay of a packet is measured on one clock, and runs are reproducible from
+(\texttt{RngSeed}, \texttt{RngRun}). The energy framework~\cite{wu_energy} attaches an energy
+source to every node and a \texttt{WifiRadioEnergyModel} that charges a current for every PHY state
+(idle 0.273 A, receive 0.313 A, transmit 0.380 A at 3 V by default).

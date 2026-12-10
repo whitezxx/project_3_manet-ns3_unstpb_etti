@@ -143,7 +143,7 @@ These runs are bit-identical to seed 1 of the 50-node static point of the core m
 | `scripts/analyze_midterm.py`  | midterm KPIs and plots                                         | Ermilios Ilias-Alexandros |
 | `raw_logs/`                   | raw logs of the three batches (`tar.xz`) + `SHA256SUMS`        | Filimon Alexandra-Elena |
 | `NOTES.md`                    | decisions, sanity checks, results, measured run times          | all |
-| `roadmap/`, `slides/`, `report/` | roadmap, presentations, final report (LaTeX + PDF)         | all |
+| `roadmap/`, `slides/`, `report/` | roadmap, midterm + final slides (`slides/final.pptx`), final report (LaTeX + `report/main.pdf`) | all |
 
 ## Scenario program: `manet-compare.cc`
 

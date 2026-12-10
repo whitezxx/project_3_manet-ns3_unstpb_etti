@@ -1,0 +1,55 @@
+% Section 8 -- Conclusions and limitations (Ermilios)
+\section{Conclusions and limitations}
+\label{sec:concl}
+
+\paragraph{Objectives.} All four objectives were achieved: the scenario program and its per-packet
+instrumentation work on one simulated clock; the complete core matrix (75 runs, 5 seeds per point)
+and both committed extensions (B and C, 75 runs each) were run with one command; every KPI is
+reported with a 95\,\% confidence interval and explained; and the repository reproduces every
+figure and table either from scratch (\(\approx\)8 min) or from the versioned raw logs (\(\approx\)20 s).
+
+\paragraph{Main findings.}
+\begin{enumerate}
+  \item In static networks with a 100 m range the topology decides the PDR: only 36\,\% (25 nodes)
+        and 80\,\% (50 nodes) of the packets have a path. Over the packets that have one, all
+        protocols deliver 94.7--100\,\%, OLSR 100\,\% at every density.
+  \item Mobility separates the protocols. At 10 m/s, with a path for 95\,\% of the packets, AODV
+        delivers \(59.3 \pm 5.4\)\,\%, OLSR \(22.7 \pm 5.7\)\,\% and DSDV \(21.8 \pm 5.8\)\,\%, because
+        only AODV learns about broken links from the MAC.
+  \item OLSR has the lowest routing load almost everywhere (NRL 2.5--4.4 static) and the shortest
+        delay tails; DSDV's load grows fastest with density (NRL 30, 314 kbit/s of control traffic
+        at 100 nodes) and it converges slowly (\(\approx\)80 s at 50 nodes); AODV pays for its
+        robustness with floods (NRL 26 at 10 m/s) and buffering delay (p95 219 ms).
+  \item The median delay of all protocols is the 802.11g floor, 0.336 ms + 0.396 ms per extra hop;
+        only the tails differ.
+  \item Idle listening costs 99\,\% of the radio energy; above idle, DSDV is the most expensive per
+        delivered packet in dense and mobile networks.
+  \item Bursty traffic with long pauses makes AODV's routes expire: the first packets of every
+        burst wait 0.2--0.4 s; OLSR is unaffected.
+\end{enumerate}
+
+\paragraph{Limitations.}
+\begin{itemize}
+  \item \emph{Idealised channel.} \texttt{RangePropagationLossModel} has no fading and no
+        gradual loss with distance; links are either perfect or absent. A log-distance or
+        Nakagami model would add link-quality losses, mostly hurting the long OLSR/DSDV routes.
+  \item \emph{Default protocol parameters.} We compared the ns-3 defaults. OLSR and DSDV with
+        shorter HELLO/update intervals would do better under mobility at the price of more control
+        traffic; this trade-off was not explored.
+  \item \emph{Five seeds.} The CIs of the partitioned static points stay wide (\(\pm 17\)--29 pp);
+        the PDR\(_\text{conn}\) metric is the robust comparison there.
+  \item \emph{Connectivity snapshots} for mobile runs are taken every second, so the connected
+        share is an approximation at 10 m/s.
+  \item \emph{Unexplained behaviour.} The AODV outages in connected static networks and the
+        DSDV delay at the start of each burst are documented with hypotheses but not confirmed.
+  \item \emph{Energy model.} Only the radio is modelled, with the default currents of the
+        ns-3 model and no power saving; absolute joules are therefore indicative.
+\end{itemize}
+
+\paragraph{Realistic improvements.} (1) Confirm the cause of the AODV outages with the ns-3 log
+component of the AODV model on 50-node seed 5. (2) Add a sensitivity study of OLSR's
+HELLO/TC intervals and of AODV's active-route timeout at 10 m/s and with bursty traffic. (3)
+Repeat the matrix with a log-distance propagation model calibrated to 100 m. (4) Increase the
+number of seeds at 25 and 50 nodes, which costs only seconds per run. (5) Extension A (blackhole
+attack and detection), which the instrumentation already supports (per-node control and data
+counts).

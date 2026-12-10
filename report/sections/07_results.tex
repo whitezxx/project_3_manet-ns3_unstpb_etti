@@ -1,0 +1,178 @@
+% Section 7 -- Results and discussion (Ermilios)
+\section{Results and discussion}
+\label{sec:results}
+
+All values are the mean and 95\,\% CI over five seeds, 180 s measured per run, offered load
+20 packets/s (20.48 kbit/s) unless stated otherwise. Tables~\ref{tab:density}
+and~\ref{tab:speed} give the core matrix; the figures show the same data.
+
+\begin{table}[H]
+\centering
+\caption{Density sweep (0 m/s). Mean \(\pm\) 95\,\% CI over 5 seeds; 3580 packets offered per run.
+PDR\(_\text{conn}\): PDR over the packets that had a path.}
+\label{tab:density}
+\resizebox{\textwidth}{!}{\input{tables/table_density.tex}}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Speed sweep (50 nodes, RandomWaypoint, pause 2 s). Mean \(\pm\) 95\,\% CI over 5 seeds.}
+\label{tab:speed}
+\resizebox{\textwidth}{!}{\input{tables/table_speed.tex}}
+\end{table}
+
+\subsection{Delivery ratio: topology first, protocol second (Q1, Q3)}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.93\textwidth]{fig_pdr.pdf}\\[2pt]
+\includegraphics[width=0.93\textwidth]{fig_pdr_conn.pdf}
+\caption{PDR (top) and PDR over the packets that had a path (bottom) vs density (left) and speed
+(right). Error bars: 95\,\% CI over 5 seeds.}
+\label{fig:pdr}
+\end{figure}
+
+In the static networks the PDR grows from 36\,\% (25 nodes) to 95--100\,\% (100 nodes) for every
+protocol, with CIs of up to \(\pm 29\) pp (Fig.~\ref{fig:pdr}, top). The cause is the topology,
+not the protocols: with \(k = 3.1\) neighbours the network breaks into several components
+(Fig.~\ref{fig:topology}) and only 36\,\% of the offered packets have a path (10--60\,\% depending on
+the seed); at 50 nodes 80\,\% (60--100\,\%), at 100 nodes always 100\,\%. Once the packets without a
+path are removed (Fig.~\ref{fig:pdr}, bottom), the static PDR is 94.7--100\,\% everywhere and the
+wide intervals disappear. The three protocols deliver the same number of packets at 25 nodes,
+because the few flows that have a path are short (2.7 hops on average) and stable.
+
+Within this ceiling, OLSR is the only protocol at 100\,\% at every density. DSDV loses 1.7--4.9\,\%
+of the connected packets at 25--50 nodes: it converges slowly, one hop per periodic update
+(Fig.~\ref{fig:pdrtime}): in the 50-node network it reaches its final PDR only after about 80 s,
+while OLSR does so after 20 s. AODV loses 4.4\,\% and 5.3\,\% at 50 and 100 nodes, concentrated in a few
+long outages: in 50-node seed 5 the two flows to node 10 deliver nothing from 20 s to 105 s and
+then recover, although the network is static and connected. FlowMonitor reports neither IP drops
+nor TTL expiries for them, so it is not a routing loop; our hypothesis is that HELLO or RREP
+messages lost in collisions break the route and the repeated discoveries fail, so the buffered
+packets expire. We did not confirm it with AODV logging (Section~\ref{sec:concl}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\textwidth]{fig_pdr_time_n50_s0.pdf}
+\caption{PDR per 10 s bin of send time, 50 static nodes, mean over 5 seeds (ceiling 80\,\% from
+partitions). OLSR converges within the warm-up, DSDV only after \(\approx\)80 s; AODV's step at
+100--120 s is the end of the outage described in the text.}
+\label{fig:pdrtime}
+\end{figure}
+
+\subsection{Mobility separates the protocols (Q2, Q3)}
+
+At 1 m/s AODV keeps 87.1\,\% (OLSR 81.7\,\%, DSDV 76.0\,\%); at 10 m/s AODV still delivers
+\(59.3 \pm 5.4\)\,\%, while OLSR and DSDV collapse to \(22.7 \pm 5.7\)\,\% and \(21.8 \pm 5.8\)\,\%
+(Table~\ref{tab:speed}). This is not a connectivity problem: at 10 m/s a path exists for 94.6\,\% of
+the packets, more than in the static 50-node network, because moving nodes do not stay isolated.
+The difference is how fast each protocol notices a broken link. At 10 m/s two nodes in range
+separate within a few seconds (relative speeds up to 20 m/s, 100 m range), while OLSR keeps a
+neighbour for 6 s after its last HELLO and refreshes the topology every 5 s, and DSDV advertises
+full tables every 15 s. Their next hop is often already out of range: the packet is retransmitted
+by the MAC until it is dropped. The hop count shows it: OLSR and DSDV deliver mainly over short
+routes (1.9 and 1.7 hops on average, against 3.8 and 4.2 when static), i.e.\ the longer paths almost
+never work. AODV is informed by the MAC as soon as a unicast fails (\texttt{DroppedMpdu}), sends a
+RERR and starts a new discovery, so it keeps 3.1-hop routes alive.
+
+\subsection{What the delivery costs: routing load and delay (Q4)}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.93\textwidth]{fig_nrl.pdf}
+\caption{Normalized routing load: control packets transmitted by all nodes per delivered data
+packet. Mean and 95\,\% CI over 5 seeds.}
+\label{fig:nrl}
+\end{figure}
+
+OLSR has the lowest NRL at every point except the sparse 25-node network (2.5--4.4 static and at
+1 m/s, 10.0 at 10 m/s; Fig.~\ref{fig:nrl}): its MPRs limit the flooding and its message rate does
+not depend on the traffic. At 25 nodes DSDV is slightly lower (2.7 vs 3.4), because its small
+tables are cheap. The NRL of DSDV grows fastest
+with density (2.7 \(\to\) 7.1 \(\to\) 30.3): every node broadcasts a table with one entry per node,
+so the control rate grows roughly with \(n^2\). At 100 nodes DSDV puts 314 kbit/s of control
+traffic on the channel, 12.6 times the data at IP level (24.96 kbit/s); OLSR 192 kbit/s, AODV
+110 kbit/s. AODV's NRL depends on the traffic and on link breaks: 5.9 static, 8.8 at 1 m/s and
+26.3 at 10 m/s, where its RREQ floods (309 control packets/s) are the price of its 59\,\% PDR.
+Counting packets is not the same as counting bytes: OLSR sends the fewest control packets but the
+largest (275 B at 100 nodes, HELLOs with all neighbours plus TC), AODV the smallest (48--50 B);
+the byte-based NRL is in Appendix~\ref{app:more}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.93\textwidth]{fig_delay_p95.pdf}
+\caption{95th percentile of the end-to-end delay (log scale). Mean and 95\,\% CI over 5 seeds.}
+\label{fig:p95}
+\end{figure}
+
+The median delay is the same for the three protocols and equals the 802.11g floor of
+Eq.~\eqref{eq:floor} exactly: over all static runs the median of the packets with \(h\) hops is
+0.336, 0.732, 1.128, 1.525, 1.921 and 2.317 ms for \(h = 1, \dots, 6\), i.e.\ 336~\textmu s +
+396~\textmu s per extra hop, without queueing or back-off. The protocols differ only in the tail
+(Fig.~\ref{fig:p95}). The p95 stays below 10 ms in the static networks and grows with density
+(more contention) and with speed. AODV's p95 explodes at 10 m/s (219 ms, with a CI as wide as the
+mean) because packets wait in its buffer during every route discovery. The mean delay hides this
+behaviour or exaggerates it: DSDV's mean of 31.1 ms at 50 static nodes against a p95 of 3.4 ms
+comes from a few packets buffered for seconds while its routes converge, which is why we report
+percentiles. Jitter follows the mean delay (Appendix~\ref{app:more}).
+
+\subsection{Extension B: energy}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.93\textwidth]{fig_mj_comm_per_pkt.pdf}
+\caption{Radio energy above the idle level per delivered packet (mJ, log scale). Mean and
+95\,\% CI over 5 seeds.}
+\label{fig:energy}
+\end{figure}
+
+Idle listening dominates: every radio draws \(0.273~\text{A} \times 3~\text{V} = 0.819\) W just by
+listening, and transmissions and receptions add only 0.07--0.78\,\% (the mean power per node is
+0.820--0.825 W at every point). The total energy per delivered packet (2.4--9.9 J, table in
+Appendix~\ref{app:more}) therefore depends on how many packets are delivered by how many nodes,
+not on the protocol: at 10 m/s OLSR and DSDV spend 9.5--9.9 J per packet, AODV 3.5 J, only because
+AODV delivers 2.6--2.7 times more packets. The energy above idle (Fig.~\ref{fig:energy}) is the cost of
+the control traffic and of forwarding, and it ranks the protocols like the routing load: DSDV
+is the most expensive in dense or mobile networks (32.5 mJ per packet at 100 nodes, 42.7 mJ at
+10 m/s), AODV the cheapest (13.5 and 18.2 mJ), except in the sparse 25-node network where its
+1 s HELLOs cost more than the periodic updates of OLSR and DSDV for the few delivered packets.
+With a power-saving MAC (sleep current 0.033 A) these differences would matter far more; ad hoc
+802.11 in ns-3 has no such mode, so we did not evaluate it.
+
+\subsection{Extension C: bursty traffic (Q5)}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.93\textwidth]{fig_burst_position_n50_s0.pdf}
+\caption{Bursty traffic, 50 static nodes: PDR and mean delay of the \(j\)-th packet of a burst
+(100 ms apart), pooled over bursts, flows and 5 seeds; only packets that had a path.}
+\label{fig:burstpos}
+\end{figure}
+
+Every flow now sends 30 packets at 10 Hz every 30 s; the ten flows start within one second, so
+100 packets/s hit the channel for 3 s, followed by 27 s of silence (half the average CBR load).
+The PDR changes little (Appendix~\ref{app:more}, Fig.~\ref{fig:burstcbr}), with one exception, but
+AODV's delay does: its p95 rises from 2.9 to 504 ms at 50 static nodes, from 4.4 to 479 ms at 100
+nodes and from 219 to 1116 ms at 10 m/s, while OLSR and DSDV keep their CBR values. The 27 s pause
+is much longer than AODV's \texttt{ActiveRouteTimeout} (3 s), so every burst starts without a
+route: the first packet waits 413 ms on average for the discovery, and the delay returns to the
+802.11 floor only after about 20 packets (Fig.~\ref{fig:burstpos}). At 100 nodes the
+simultaneous RREQ floods of the ten flows also cost delivery: AODV's PDR falls from 94.7 to
+88.0\,\%. OLSR is unaffected (it keeps its routes during the silence); DSDV delays the first six
+packets of a burst by 100--300 ms, a pattern we did not investigate further. For sporadic,
+bursty traffic a proactive protocol therefore gives far better delay, a reactive one saves control
+traffic (AODV's control rate falls from 33 to 25 kbit/s at 50 nodes).
+
+\subsection{Summary of the answers}
+\begin{itemize}
+  \item \textbf{Q1 density:} more nodes = more connectivity, so PDR rises to 95--100\,\%, but the
+        routing load rises too, steeply for DSDV (NRL 30 at 100 nodes) and least for OLSR.
+  \item \textbf{Q2 mobility:} only the protocol with link-layer feedback (AODV) survives 10 m/s.
+  \item \textbf{Q3 topology vs protocol:} in static networks partitions explain almost all losses;
+        in mobile networks almost none.
+  \item \textbf{Q4 cost:} OLSR is the cheapest in control packets and gives the lowest delay
+        tails; AODV buys its robustness with floods and buffering delay; DSDV is the most expensive
+        and the slowest to converge.
+  \item \textbf{Q5 bursts:} route expiry makes AODV's first packets of every burst wait
+        0.2--0.4 s; the proactive protocols are insensitive.
+\end{itemize}

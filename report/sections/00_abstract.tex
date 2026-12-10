@@ -1,0 +1,15 @@
+% Abstract (150-200 words) -- all
+We compare a reactive (AODV), a proactive link-state (OLSR) and a proactive distance-vector (DSDV)
+routing protocol for mobile ad hoc networks in the ns-3.48 simulator, with identical topology,
+traffic and seeds for the three protocols. A custom scenario program places 25--100 IEEE 802.11g
+nodes in a fixed \(500 \times 500\) m area with a 100 m radio range, generates ten constant-rate UDP
+flows with a constant offered load and logs every data packet, every routing control packet, the
+hop count and the node positions. A parallel batch runs the core matrix (density sweep at 0 m/s and
+speed sweep at 50 nodes, five seeds, 75 runs) in under three minutes, and the analysis reports every
+KPI as mean and 95\,\% confidence interval. In static networks the topology, not the protocol, decides
+the delivery ratio: whenever a path exists, all protocols deliver at least 94.7\,\% of the packets
+and OLSR 100\,\%, with the lowest routing load. Mobility separates them: at 10 m/s a path exists for 95\,\%
+of the packets, yet OLSR and DSDV deliver only \(22.7 \pm 5.7\)\,\% and \(21.8 \pm 5.8\)\,\%, while AODV,
+which reacts to link-layer failures, delivers \(59.3 \pm 5.4\)\,\%, at the cost of 26 control packets
+per delivered packet and a 95th-percentile delay of 219 ms. The extensions show that idle listening
+dominates the radio energy and that bursty traffic hurts only AODV.

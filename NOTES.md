@@ -315,12 +315,6 @@ upper bounds for a single run):
 The initial roadmap estimated 375 min serial; the matrix fits in under 3 minutes. Raw logs of the
 matrix: 73 MB. The wall time of every run is in `_summary.csv` (`wall_s`).
 
-## Open issues
-
-| Issue | Owner | Target |
-|-------|-------|--------|
-| `analyze_midterm.py`: `dead_flows` assumes 10 flows; read the number from `_summary.csv` | Ermilios | week 8 |
-
 ## Progress log
 
 | Week | What was done |
